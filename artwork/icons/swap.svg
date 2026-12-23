@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="24" viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <title>Swap</title>
+  <path d="M7,8.5H21 M17.5,5L21,8.5L17.5,12"/>
+  <path d="M21,15.5H7 M10.5,12L7,15.5L10.5,19"/>
+</svg>

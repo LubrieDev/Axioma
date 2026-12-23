@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="24" viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <title>Reset view</title>
+  <path d="M6,9V7Q6,5 8,5H10 M18,5H20Q22,5 22,7V9 M22,15V17Q22,19 20,19H18 M10,19H8Q6,19 6,17V15"/>
+  <path d="M10,14.5Q12,8 14,12T18,9.5"/>
+</svg>

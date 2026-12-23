@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ordo design system, dark theme: what rises gets lighter. -->
+<resources>
+    <color name="window_bg">#191919</color>
+    <color name="card_bg">#1F1F1F</color>
+    <color name="popup_bg">#303030</color>
+    <color name="keyboard_bg">#191919</color>
+    <color name="key_bg">#2A2A2A</color>
+    <color name="key_mod_bg">#1F1F1F</color>
+    <!-- Calculator keys: digits are cards, operators rise, functions lie flat. -->
+    <color name="key_digit_bg">#1F1F1F</color>
+    <color name="key_operator_bg">#303030</color>
+    <color name="key_function_bg">#00000000</color>
+    <color name="border">#17FFFFFF</color>
+    <color name="border_strong">#26FFFFFF</color>
+    <!-- States as layers: hover .06, selected .10, field .06. -->
+    <color name="pressed_overlay">#1AFFFFFF</color>
+    <color name="field_bg">#0FFFFFFF</color>
+    <color name="field_hover">#17FFFFFF</color>
+    <!-- Text: primary .93, dimmed .58, faint .40. -->
+    <color name="text">#EDFFFFFF</color>
+    <color name="text_dim">#94FFFFFF</color>
+    <color name="text_faint">#66FFFFFF</color>
+    <color name="primary_bg">#EFEFEF</color>
+    <color name="primary_text">#191919</color>
+    <color name="accent">#BA5B3C</color>
+    <color name="accent_text">#CB846D</color>
+    <color name="accent_tint">#2EBA5B3C</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="error_text">#FF7B63</color>
+    <color name="shadow">#40000000</color>
+</resources>

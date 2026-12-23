@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-3.0-only
+//! Fast evaluation in double precision, for drawing curves and for checking
+//! symbolic results against the original. NaN means "no real value here".
+//! Displayed numbers never come from this module unless marked as such.
+
+use crate::expr::{self, Arc, Expr, Trig};
+use crate::num::Rational;
+use crate::poly::to_f64;
+use crate::syntax::{Constant, Function, Node};
+use std::f64::consts::{E, PI};
+
+#[derive(Clone, Debug)]
+pub enum Real {
+    Constant(f64),
+    Unknown,
+    Sum(Vec<Real>),
+    Product(Vec<Real>),
+    Quotient(Box<Real>, Box<Real>),
+    /// The exponent, and whether its reduced numerator and denominator are odd.
+    RationalPower(Box<Real>, f64, bool, bool),
+    Power(Box<Real>, Box<Real>),
+    Function(Function, Box<Real>),
+    Log(Box<Real>, Box<Real>),
+}
+
+fn step(x: f64, function: Function) -> f64 {
+    // 0.1·30 is 2.9999999999999996 and its floor is still 3.
+    let near = x.round();
+    if (x - near).abs() <= 1e-12 * x.abs().max(1.0) {
+        return near;
+    }
+    if function == Function::Floor { x.floor() } else { x.ceil() }
+}
+
+fn apply(function: Function, x: f64) -> f64 {
+    let inverse = |v: f64| if v == 0.0 { f64::NAN } else { 1.0 / v };
+    match function {
+        Function::Sin => x.sin(),
+        Function::Cos => x.cos(),
+        Function::Tan => x.tan(),
+        Function::Cot => inverse(x.tan()),
+        Function::Sec => inverse(x.cos()),
+        Function::Csc => inverse(x.sin()),
+        Function::Ln if x < 0.0 => f64::NAN,
+        Function::Ln => x.ln(),
+        Function::Exp => x.exp(),
+        Function::Sqrt => x.sqrt(),
+        Function::Abs => x.abs(),
+        Function::Arcsin => x.asin(),
+        Function::Arccos => x.acos(),
+        Function::Arctan => x.atan(),
+        Function::Arccot => PI / 2.0 - x.atan(),
+        Function::Arcsec => (1.0 / x).acos(),
+        Function::Arccsc => (1.0 / x).asin(),
+        Function::Sinh => x.sinh(),
+        Function::Cosh => x.cosh(),
+        Function::Tanh => x.tanh(),
+        Function::Arsinh => x.asinh(),
+        Function::Arcosh => x.acosh(),
+        Function::Artanh => x.atanh(),
+        Function::Floor | Function::Ceil => step(x, function),
+        Function::Round => x.round(),
+        Function::Sign if x == 0.0 => 0.0,
+        Function::Sign => x.signum(),
+    }
+}
+
+impl Real {
+    pub fn at(&self, x: f64) -> f64 {
+        match self {
+            Real::Constant(value) => *value,
+            Real::Unknown => x,
+            Real::Sum(items) => items.iter().map(|item| item.at(x)).sum(),
+            Real::Product(items) => items.iter().map(|item| item.at(x)).product(),
+            Real::Quotient(a, b) => {
+                let (a, b) = (a.at(x), b.at(x));
+                if a == 0.0 && b == 0.0 { f64::NAN } else { a / b }
+            }
+            Real::RationalPower(base, exponent, odd_top, odd_bottom) => {
+                let base = base.at(x);
+                if base >= 0.0 {
+                    return base.powf(*exponent);
+                }
+                if !odd_bottom {
+                    return f64::NAN;
+                }
+                let size = (-base).powf(*exponent);
+                if *odd_top { -size } else { size }
+            }
+            Real::Power(a, b) => {
+                let (a, b) = (a.at(x), b.at(x));
+                if a == 0.0 && b == 0.0 { f64::NAN } else { a.powf(b) }
+            }
+            Real::Function(function, argument) => apply(*function, argument.at(x)),
+            Real::Log(base, argument) => {
+                let (base, argument) = (base.at(x), argument.at(x));
+                if base <= 0.0 || base == 1.0 || argument < 0.0 { f64::NAN } else { argument.ln() / base.ln() }
+            }
+        }
+    }
+
+    fn power(base: Real, q: &Rational) -> Real {
+        Real::RationalPower(Box::new(base), to_f64(q), !q.numerator().is_even(), !q.denominator().is_even())
+    }
+
+    /// Reads input as written, so that x/x keeps its hole at zero.
+    pub fn of_node(node: &Node, unknown: char, degrees: bool) -> Option<Real> {
+        let go = |node: &Node| Real::of_node(node, unknown, degrees);
+        let boxed = |node: &Node| go(node).map(Box::new);
+        let minus = |value: Real| Real::Product(vec![Real::Constant(-1.0), value]);
+        if node.variables().is_empty() {
+            return Real::of_expr(&expr::lower(node, degrees).ok()?, unknown);
+        }
+        Some(match node {
+            Node::Variable(name) if *name == unknown => Real::Unknown,
+            Node::Group(inner, _) | Node::Plus(inner) => go(inner)?,
+            Node::Negate(inner) => minus(go(inner)?),
+            Node::Percent(inner) => Real::Product(vec![Real::Constant(0.01), go(inner)?]),
+            Node::Degrees(inner) => {
+                let scale = if degrees { 1.0 } else { PI / 180.0 };
+                Real::Product(vec![Real::Constant(scale), go(inner)?])
+            }
+            Node::Add(a, b) => Real::Sum(vec![go(a)?, go(b)?]),
+            Node::Subtract(a, b) => Real::Sum(vec![go(a)?, minus(go(b)?)]),
+            Node::Multiply(a, b, _) => Real::Product(vec![go(a)?, go(b)?]),
+            Node::Divide(a, b, _) => Real::Quotient(boxed(a)?, boxed(b)?),
+            Node::Power(a, b) => match expr::lower(b, degrees).ok().filter(|_| b.variables().is_empty()) {
+                Some(Expr::Num(q)) => Real::power(go(a)?, &q),
+                _ => Real::Power(boxed(a)?, boxed(b)?),
+            },
+            Node::Root { index, radicand } => match expr::lower(index, degrees).ok()? {
+                Expr::Num(q) => Real::power(go(radicand)?, &q.recip()?),
+                _ => return None,
+            },
+            Node::Log { base, argument } => {
+                let base = base.as_ref().map_or(Some(Real::Constant(10.0)), |b| go(b))?;
+                Real::Log(Box::new(base), boxed(argument)?)
+            }
+            Node::Apply(function, argument) => {
+                use Function::*;
+                let argument = go(argument)?;
+                let scaled = |factor: f64, value: Real| Real::Product(vec![Real::Constant(factor), value]);
+                match function {
+                    Sin | Cos | Tan | Cot | Sec | Csc if degrees => {
+                        Real::Function(*function, Box::new(scaled(PI / 180.0, argument)))
+                    }
+                    Arcsin | Arccos | Arctan | Arccot | Arcsec | Arccsc if degrees => {
+                        scaled(180.0 / PI, Real::Function(*function, Box::new(argument)))
+                    }
+                    _ => Real::Function(*function, Box::new(argument)),
+                }
+            }
+            // A derivative or a primitive is drawn from its symbolic result.
+            Node::Call { .. } => Real::of_expr(&expr::lower(node, degrees).ok()?, unknown)?,
+            _ => return None,
+        })
+    }
+
+    pub fn of_expr(value: &Expr, unknown: char) -> Option<Real> {
+        let go = |value: &Expr| Real::of_expr(value, unknown);
+        let boxed = |value: &Expr| go(value).map(Box::new);
+        let all = |items: &[Expr]| items.iter().map(go).collect::<Option<Vec<_>>>();
+        Some(match value {
+            Expr::Num(q) => Real::Constant(to_f64(q)),
+            Expr::Const(Constant::Pi) => Real::Constant(PI),
+            Expr::Const(Constant::E) => Real::Constant(E),
+            Expr::Var(name) if *name == unknown => Real::Unknown,
+            Expr::Var(_) => return None,
+            Expr::Add(items) => Real::Sum(all(items)?),
+            Expr::Mul(items) => Real::Product(all(items)?),
+            Expr::Pow(base, exponent) => match (&**base, &**exponent) {
+                (Expr::Const(Constant::E), _) => Real::Function(Function::Exp, boxed(exponent)?),
+                (_, Expr::Num(q)) => Real::power(go(base)?, q),
+                _ => Real::Power(boxed(base)?, boxed(exponent)?),
+            },
+            Expr::Trig(function, argument) => {
+                let function = match function {
+                    Trig::Sin => Function::Sin,
+                    Trig::Cos => Function::Cos,
+                    Trig::Tan => Function::Tan,
+                };
+                Real::Function(function, boxed(argument)?)
+            }
+            Expr::Arc(function, argument) => {
+                let function = match function {
+                    Arc::Sin => Function::Arcsin,
+                    Arc::Cos => Function::Arccos,
+                    Arc::Tan => Function::Arctan,
+                };
+                Real::Function(function, boxed(argument)?)
+            }
+            Expr::Ln(argument) => Real::Function(Function::Ln, boxed(argument)?),
+            Expr::Abs(argument) => Real::Function(Function::Abs, boxed(argument)?),
+            Expr::Log(base, argument) => Real::Log(boxed(base)?, boxed(argument)?),
+        })
+    }
+}
+
+/// The value of an expression without unknowns, for ordering and checks.
+pub fn estimate(value: &Expr) -> f64 {
+    Real::of_expr(value, '\0').map_or(f64::NAN, |real| real.at(0.0))
+}
+
+/// ∫ₐᵇ f by the tanh–sinh rule, which tolerates singular and infinite ends.
+/// `None` when successive refinements do not agree.
+pub fn integrate(f: &dyn Fn(f64) -> f64, a: f64, b: f64) -> Option<f64> {
+    if a == f64::NEG_INFINITY {
+        if b == f64::INFINITY {
+            return Some(integrate(f, a, 0.0)? + integrate(f, 0.0, b)?);
+        }
+        return integrate(&|x| f(-x), -b, f64::INFINITY);
+    }
+    if b == f64::INFINITY {
+        // x = a + t/(1 − t) maps the half-line to [0, 1).
+        return bounded(&|t, gap| f(a + t / gap) / (gap * gap), 0.0, 1.0, true);
+    }
+    bounded(&|x, _| f(x), a, b, false)
+}
+
+/// `f` also receives the distance to `b`. With `mapped`, `f` relies on that
+/// distance, which keeps its digits where x itself already rounds to `b`.
+fn bounded(f: &dyn Fn(f64, f64) -> f64, a: f64, b: f64, mapped: bool) -> Option<f64> {
+    let (middle, half) = ((a + b) / 2.0, (b - a) / 2.0);
+    let rule = |step: f64| {
+        let mut total = 0.0;
+        let count = (3.8 / step) as i32;
+        for k in -count..=count {
+            let t = k as f64 * step;
+            let s = PI / 2.0 * t.sinh();
+            let near = half * (-s.abs()).exp() / s.cosh();
+            let x = if k == 0 {
+                middle
+            } else if s < 0.0 {
+                a + near
+            } else {
+                b - near
+            };
+            if x == a || x == b && !mapped {
+                continue;
+            }
+            let weight = PI / 2.0 * t.cosh() / s.cosh().powi(2);
+            let value = f(x, if s > 0.0 { near } else { b - x });
+            if value.is_nan() || value.is_infinite() && weight > 1e-12 {
+                return f64::NAN;
+            }
+            if value.is_finite() {
+                total += value * weight;
+            }
+        }
+        total * step * half
+    };
+    let mut previous = rule(0.1);
+    for halvings in 1..7 {
+        let next = rule(0.1 / f64::from(1 << halvings));
+        if !next.is_finite() {
+            return None;
+        }
+        if (next - previous).abs() <= 1e-11 * next.abs().max(1e-3) {
+            return Some(next);
+        }
+        previous = next;
+    }
+    None
+}

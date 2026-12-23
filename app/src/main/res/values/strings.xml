@@ -1,0 +1,187 @@
+<resources>
+    <string name="app_name" translatable="false">Axioma</string>
+    <string name="expression">Expression</string>
+    <string name="copy_latex">Copy LaTeX</string>
+    <string name="copied">Copied</string>
+    <string name="angle_degrees">Degrees; switch to radians</string>
+    <string name="angle_radians">Radians; switch to degrees</string>
+    <string name="calculate">Calculate</string>
+    <string name="clear_all">Clear all</string>
+    <string name="parentheses">Parentheses</string>
+    <string name="percent">Percent</string>
+    <string name="divide">Divide</string>
+    <string name="multiply">Multiply</string>
+    <string name="subtract">Subtract</string>
+    <string name="add">Add</string>
+    <string name="backspace">Backspace</string>
+    <string name="decimal_point">Decimal point</string>
+    <string name="history">History</string>
+    <string name="more_options">More options</string>
+    <string name="settings">Settings</string>
+    <string name="about_versions">Axioma %1$s · engine %2$s</string>
+    <string name="result_format">Result format</string>
+    <string name="result_numerical">Numerical</string>
+    <string name="result_exact">Exact</string>
+    <string name="result_format_help">Numerical shows decimal approximations. Exact simplifies fractions and square roots and keeps symbolic constants.</string>
+    <string name="show_scientific">Scientific keypad</string>
+    <string name="hide_scientific">Basic keypad</string>
+    <string name="insert_function">Insert %1$s</string>
+    <string name="absolute_value">absolute value</string>
+    <string name="factorial">factorial</string>
+    <string name="cube_root">cube root</string>
+    <string name="indexed_root">root with index</string>
+    <string name="square">square</string>
+    <string name="alternate_functions">Alternate functions</string>
+    <string name="main_functions">Main functions</string>
+    <string name="square_root">square root</string>
+    <string name="reciprocal">reciprocal</string>
+    <string name="exponential">power of e</string>
+    <string name="power">power</string>
+    <string name="cube">cube</string>
+    <string name="change_sign">change of sign</string>
+    <string name="inverse_sine">inverse sine</string>
+    <string name="inverse_cosine">inverse cosine</string>
+    <string name="inverse_tangent">inverse tangent</string>
+    <string name="power_of_ten">power of ten</string>
+    <string name="power_of_two">power of two</string>
+    <string name="binary_logarithm">logarithm in base 2</string>
+    <string name="edit_expression">Edit expression</string>
+    <string name="open_keyboard">Open expression keyboard</string>
+    <string name="source_hint">LaTeX, such as \\sum_{n=1}^{10} n</string>
+    <string name="keyboard_letters">Letters</string>
+    <string name="keyboard_symbols">Symbols</string>
+    <string name="keyboard_uppercase">Use uppercase letters</string>
+    <string name="keyboard_lowercase">Use lowercase letters</string>
+    <string name="keyboard_space">Space</string>
+    <string name="insert_space">Insert space</string>
+    <string name="insert_line_break">Insert line break</string>
+    <string name="insert_literal">Type %1$s</string>
+    <string name="cursor_left">Move cursor left</string>
+    <string name="cursor_right">Move cursor right</string>
+    <string name="copy_expression">Copy expression</string>
+    <string name="copy_precise">Copy full precision result</string>
+    <string name="copy_exact">Copy exact result</string>
+    <string name="continuation_limit">This result cannot be continued.</string>
+    <string name="cancel">Cancel</string>
+    <string name="apply">Apply</string>
+    <string name="close">Close</string>
+    <string name="clear_history">Clear history</string>
+    <string name="close_history">Close history</string>
+    <string name="history_empty">Your calculations will appear here.</string>
+    <string name="radians_short" translatable="false">RAD</string>
+    <string name="degrees_short" translatable="false">DEG</string>
+    <string name="status_undefined">Undefined</string>
+    <string name="status_indeterminate">Indeterminate</string>
+    <string name="status_not_real">Not real</string>
+    <string name="status_out_of_range">Out of range</string>
+    <string name="status_unsupported">Not supported</string>
+    <string name="status_too_complex">Too complex</string>
+    <string name="syntax_empty">Enter an expression</string>
+    <string name="syntax_unfinished">The expression is unfinished</string>
+    <string name="syntax_too_long">The expression exceeds 2048 characters</string>
+    <string name="syntax_too_many_nodes">The expression has too many parts</string>
+    <string name="syntax_too_deep">The expression has too many nested levels</string>
+    <string name="syntax_repeated_decimal_mark">A number has only one decimal mark</string>
+    <string name="syntax_missing_exponent">Write the exponent after E</string>
+    <string name="syntax_number_range">Number out of range</string>
+    <string name="syntax_incomplete_command">Incomplete command</string>
+    <string name="syntax_approximation_sign">Remove the approximation sign</string>
+    <string name="syntax_unsupported_command">Unsupported command: %1$s</string>
+    <string name="syntax_unsupported_name">Unsupported name: %1$s</string>
+    <string name="syntax_unsupported_symbol">Unsupported symbol: %1$s</string>
+    <string name="syntax_uppercase_e">Write the constant e in lower case</string>
+    <string name="syntax_expected">%1$s is missing</string>
+    <string name="syntax_unexpected">There is an extra %1$s</string>
+    <string name="syntax_unexpected_element">Unexpected element</string>
+    <string name="syntax_unexpected_semicolon">A semicolon only separates a logarithm base or a root index</string>
+    <string name="syntax_missing_operator">An operator is missing between the numbers</string>
+    <string name="syntax_missing_operand">A number, a function or an opening parenthesis is missing</string>
+    <string name="syntax_missing_braces">This command takes its arguments in braces</string>
+    <string name="syntax_missing_argument">The function requires an argument in parentheses</string>
+    <string name="syntax_root_form">Write the root as root(x;n)</string>
+    <string name="syntax_root_index">Write the index after a semicolon: root(x;n)</string>
+    <string name="syntax_log_base">Write the base after a semicolon: log(x;b)</string>
+    <string name="syntax_repeated_log_base">Specify the logarithm base only once</string>
+    <string name="syntax_position">%1$s (position %2$d).</string>
+    <string name="result_spoken">Result: %1$s</string>
+    <string name="result_exact_spoken">Exact result: %1$s</string>
+    <string name="result_approximate_spoken">Approximate result: %1$s</string>
+    <string name="back">Back</string>
+    <string name="settings_calculation">Calculation</string>
+    <string name="settings_app">App</string>
+    <string name="settings_about">About</string>
+    <string name="digits">Digits in decimals</string>
+    <string name="digits_help">Copying with full precision always gives 40.</string>
+    <string name="angle_unit">Angle unit</string>
+    <string name="radians">Radians</string>
+    <string name="degrees">Degrees</string>
+    <string name="keep_history">Keep history</string>
+    <string name="keep_history_help">Turning it off does not delete what is already saved.</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="language">Language</string>
+    <string name="language_english" translatable="false">English</string>
+    <string name="language_spanish" translatable="false">Español</string>
+    <string name="haptics">Vibrate on key press</string>
+    <string name="keep_screen_on">Keep the screen on</string>
+    <string name="version">Version</string>
+    <string name="credits">Credits</string>
+    <string name="credits_inspiration">Inspiration</string>
+    <string name="credits_own">Sister projects</string>
+    <string name="credits_components">Components</string>
+    <string name="credits_license">License</string>
+    <string-array name="credits_inspiration">
+        <item>Samsung Calculator: arrangement of the keypad</item>
+        <item>LMath: notation, algebra and calculus</item>
+    </string-array>
+    <string-array name="credits_own">
+        <item>Design: design system and icons (GPL\u00A03)</item>
+        <item>Tactus: expression keyboard</item>
+        <item>Fluvent Sans Serif: typeface (OFL\u00A01.1)</item>
+    </string-array>
+    <string-array name="credits_components">
+        <item>MathJax and New Computer Modern (Apache\u00A02.0)</item>
+        <item>Rust (MIT or Apache\u00A02.0)</item>
+        <item>UniFFI, by Mozilla (MPL\u00A02.0)</item>
+        <item>JNA (Apache\u00A02.0 or LGPL\u00A02.1)</item>
+        <item>Kotlin, by JetBrains (Apache\u00A02.0)</item>
+    </string-array>
+    <string-array name="credits_license">
+        <item>Axioma is free software under the GNU GPL, version 3</item>
+    </string-array>
+    <string name="status_divergent">Diverges</string>
+    <string name="syntax_argument_count">Wrong number of arguments in %1$s</string>
+    <string name="syntax_missing_differential">Close the integral with its variable, such as dx</string>
+    <string name="equals_sign">equals sign</string>
+    <string name="derivative">derivative</string>
+    <string name="integral">integral</string>
+    <string name="limit">limit</string>
+    <string name="sum">sum</string>
+    <string name="infinity">infinity</string>
+    <string name="less_than">less than</string>
+    <string name="greater_than">greater than</string>
+    <string name="semicolon">semicolon</string>
+    <string name="algebra_functions">Algebra and calculus</string>
+    <string name="notice_quadrature">Numerical approximation</string>
+    <string name="notice_searched">Only roots between −100 and 100 were searched</string>
+    <string name="notice_no_solution">No real solution</string>
+    <string name="notice_all_reals">True for every real number</string>
+    <string name="notice_holds">True</string>
+    <string name="notice_fails">False</string>
+    <string name="graph">Graph</string>
+    <string name="plain_formulas">Update Android System WebView to see typeset formulas</string>
+    <string name="coming_soon">Coming soon</string>
+    <string name="graph_reset">Reset view</string>
+    <string name="zoom_in">Zoom in</string>
+    <string name="zoom_out">Zoom out</string>
+    <string name="graph_spoken">Graph of %1$s</string>
+    <string name="graph_hint">Touch the curve to read its values</string>
+    <string name="mark_zero">Zero</string>
+    <string name="mark_minimum">Minimum</string>
+    <string name="mark_maximum">Maximum</string>
+    <string name="mark_intercept">Axis intercept</string>
+    <string name="graph_undefined">No value here</string>
+    <string name="calculating">Calculating…</string>
+</resources>

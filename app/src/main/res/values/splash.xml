@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.Axioma.StartingBase" parent="Theme.Axioma">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#191919</item>
+        <item name="android:navigationBarColor">#191919</item>
+    </style>
+    <style name="Theme.Axioma.Starting" parent="Theme.Axioma.StartingBase" />
+</resources>

@@ -1,0 +1,182 @@
+<resources>
+    <string name="expression">Expresión</string>
+    <string name="copy_latex">Copiar LaTeX</string>
+    <string name="copied">Copiado</string>
+    <string name="angle_degrees">Grados; cambiar a radianes</string>
+    <string name="angle_radians">Radianes; cambiar a grados</string>
+    <string name="calculate">Calcular</string>
+    <string name="clear_all">Borrar todo</string>
+    <string name="parentheses">Paréntesis</string>
+    <string name="percent">Porcentaje</string>
+    <string name="divide">Dividir</string>
+    <string name="multiply">Multiplicar</string>
+    <string name="subtract">Restar</string>
+    <string name="add">Sumar</string>
+    <string name="backspace">Borrar</string>
+    <string name="decimal_point">Punto decimal</string>
+    <string name="history">Historial</string>
+    <string name="more_options">Más opciones</string>
+    <string name="settings">Ajustes</string>
+    <string name="about_versions">Axioma %1$s · motor %2$s</string>
+    <string name="result_format">Formato del resultado</string>
+    <string name="result_numerical">Numérico</string>
+    <string name="result_exact">Exacto</string>
+    <string name="result_format_help">Numérico muestra aproximaciones decimales. Exacto simplifica fracciones y raíces cuadradas y conserva las constantes simbólicas.</string>
+    <string name="show_scientific">Teclado científico</string>
+    <string name="hide_scientific">Teclado básico</string>
+    <string name="insert_function">Insertar %1$s</string>
+    <string name="absolute_value">valor absoluto</string>
+    <string name="factorial">factorial</string>
+    <string name="cube_root">raíz cúbica</string>
+    <string name="indexed_root">raíz con índice</string>
+    <string name="square">cuadrado</string>
+    <string name="alternate_functions">Funciones alternativas</string>
+    <string name="main_functions">Funciones principales</string>
+    <string name="square_root">raíz cuadrada</string>
+    <string name="reciprocal">inverso</string>
+    <string name="exponential">potencia de e</string>
+    <string name="power">potencia</string>
+    <string name="cube">cubo</string>
+    <string name="change_sign">cambio de signo</string>
+    <string name="inverse_sine">seno inverso</string>
+    <string name="inverse_cosine">coseno inverso</string>
+    <string name="inverse_tangent">tangente inversa</string>
+    <string name="power_of_ten">potencia de diez</string>
+    <string name="power_of_two">potencia de dos</string>
+    <string name="binary_logarithm">logaritmo en base 2</string>
+    <string name="edit_expression">Editar expresión</string>
+    <string name="open_keyboard">Abrir el teclado de expresiones</string>
+    <string name="source_hint">LaTeX, como \\sum_{n=1}^{10} n</string>
+    <string name="keyboard_letters">Letras</string>
+    <string name="keyboard_symbols">Símbolos</string>
+    <string name="keyboard_uppercase">Usar mayúsculas</string>
+    <string name="keyboard_lowercase">Usar minúsculas</string>
+    <string name="keyboard_space">Espacio</string>
+    <string name="insert_space">Insertar espacio</string>
+    <string name="insert_line_break">Insertar salto de línea</string>
+    <string name="insert_literal">Escribir %1$s</string>
+    <string name="cursor_left">Mover el cursor a la izquierda</string>
+    <string name="cursor_right">Mover el cursor a la derecha</string>
+    <string name="copy_expression">Copiar expresión</string>
+    <string name="copy_precise">Copiar resultado con toda la precisión</string>
+    <string name="copy_exact">Copiar resultado exacto</string>
+    <string name="continuation_limit">Este resultado no se puede continuar.</string>
+    <string name="cancel">Cancelar</string>
+    <string name="apply">Aplicar</string>
+    <string name="close">Cerrar</string>
+    <string name="clear_history">Borrar historial</string>
+    <string name="close_history">Cerrar el historial</string>
+    <string name="history_empty">Tus cálculos aparecerán aquí.</string>
+    <string name="status_undefined">Indefinido</string>
+    <string name="status_indeterminate">Indeterminado</string>
+    <string name="status_not_real">No real</string>
+    <string name="status_out_of_range">Fuera de rango</string>
+    <string name="status_unsupported">No admitido</string>
+    <string name="status_too_complex">Demasiado complejo</string>
+    <string name="syntax_empty">Escribe una expresión</string>
+    <string name="syntax_unfinished">La expresión está incompleta</string>
+    <string name="syntax_too_long">La expresión supera los 2048 caracteres</string>
+    <string name="syntax_too_many_nodes">La expresión tiene demasiadas partes</string>
+    <string name="syntax_too_deep">La expresión tiene demasiados niveles anidados</string>
+    <string name="syntax_repeated_decimal_mark">Un número solo lleva un separador decimal</string>
+    <string name="syntax_missing_exponent">Escribe el exponente después de E</string>
+    <string name="syntax_number_range">Número fuera de rango</string>
+    <string name="syntax_incomplete_command">Comando incompleto</string>
+    <string name="syntax_approximation_sign">Quita el signo de aproximación</string>
+    <string name="syntax_unsupported_command">Comando no admitido: %1$s</string>
+    <string name="syntax_unsupported_name">Nombre no admitido: %1$s</string>
+    <string name="syntax_unsupported_symbol">Símbolo no admitido: %1$s</string>
+    <string name="syntax_uppercase_e">Escribe la constante e en minúscula</string>
+    <string name="syntax_expected">Falta %1$s</string>
+    <string name="syntax_unexpected">%1$s está de más</string>
+    <string name="syntax_unexpected_element">Elemento inesperado</string>
+    <string name="syntax_unexpected_semicolon">El punto y coma solo separa la base de un logaritmo o el índice de una raíz</string>
+    <string name="syntax_missing_operator">Falta un operador entre los números</string>
+    <string name="syntax_missing_operand">Falta un número, una función o un paréntesis de apertura</string>
+    <string name="syntax_missing_braces">Este comando lleva sus argumentos entre llaves</string>
+    <string name="syntax_missing_argument">La función necesita un argumento entre paréntesis</string>
+    <string name="syntax_root_form">Escribe la raíz como root(x;n)</string>
+    <string name="syntax_root_index">Escribe el índice después de un punto y coma: root(x;n)</string>
+    <string name="syntax_log_base">Escribe la base después de un punto y coma: log(x;b)</string>
+    <string name="syntax_repeated_log_base">Indica la base del logaritmo una sola vez</string>
+    <string name="syntax_position">%1$s (posición %2$d).</string>
+    <string name="result_spoken">Resultado: %1$s</string>
+    <string name="result_exact_spoken">Resultado exacto: %1$s</string>
+    <string name="result_approximate_spoken">Resultado aproximado: %1$s</string>
+    <string name="back">Atrás</string>
+    <string name="settings_calculation">Cálculo</string>
+    <string name="settings_app">Aplicación</string>
+    <string name="settings_about">Acerca de</string>
+    <string name="digits">Cifras de los decimales</string>
+    <string name="digits_help">Al copiar con toda la precisión siempre se copian 40.</string>
+    <string name="angle_unit">Unidad de ángulo</string>
+    <string name="radians">Radianes</string>
+    <string name="degrees">Grados</string>
+    <string name="keep_history">Guardar historial</string>
+    <string name="keep_history_help">Al desactivarlo no se borra lo ya guardado.</string>
+    <string name="theme">Tema</string>
+    <string name="theme_system">Sistema</string>
+    <string name="theme_light">Claro</string>
+    <string name="theme_dark">Oscuro</string>
+    <string name="language">Idioma</string>
+    <string name="haptics">Vibrar al pulsar</string>
+    <string name="keep_screen_on">Mantener la pantalla encendida</string>
+    <string name="version">Versión</string>
+    <string name="credits">Créditos</string>
+    <string name="credits_inspiration">Inspiración</string>
+    <string name="credits_own">Proyectos hermanos</string>
+    <string name="credits_components">Componentes</string>
+    <string name="credits_license">Licencia</string>
+    <string-array name="credits_inspiration">
+        <item>Calculadora de Samsung: distribución del teclado</item>
+        <item>LMath: notación, álgebra y cálculo</item>
+    </string-array>
+    <string-array name="credits_own">
+        <item>Design: sistema de diseño e iconos (GPL\u00A03)</item>
+        <item>Tactus: teclado de expresiones</item>
+        <item>Fluvent Sans Serif: tipografía (OFL\u00A01.1)</item>
+    </string-array>
+    <string-array name="credits_components">
+        <item>MathJax y New Computer Modern (Apache\u00A02.0)</item>
+        <item>Rust (MIT o Apache\u00A02.0)</item>
+        <item>UniFFI, de Mozilla (MPL\u00A02.0)</item>
+        <item>JNA (Apache\u00A02.0 o LGPL\u00A02.1)</item>
+        <item>Kotlin, de JetBrains (Apache\u00A02.0)</item>
+    </string-array>
+    <string-array name="credits_license">
+        <item>Axioma es software libre bajo la GNU GPL, versión 3</item>
+    </string-array>
+    <string name="status_divergent">Diverge</string>
+    <string name="syntax_argument_count">Número de argumentos incorrecto en %1$s</string>
+    <string name="syntax_missing_differential">Cierra la integral con su variable, por ejemplo dx</string>
+    <string name="equals_sign">signo igual</string>
+    <string name="derivative">derivada</string>
+    <string name="integral">integral</string>
+    <string name="limit">límite</string>
+    <string name="sum">sumatorio</string>
+    <string name="infinity">infinito</string>
+    <string name="less_than">menor que</string>
+    <string name="greater_than">mayor que</string>
+    <string name="semicolon">punto y coma</string>
+    <string name="algebra_functions">Álgebra y cálculo</string>
+    <string name="notice_quadrature">Aproximación numérica</string>
+    <string name="notice_searched">Solo se han buscado raíces entre −100 y 100</string>
+    <string name="notice_no_solution">Sin solución real</string>
+    <string name="notice_all_reals">Se cumple para todo número real</string>
+    <string name="notice_holds">Verdadero</string>
+    <string name="notice_fails">Falso</string>
+    <string name="graph">Graficar</string>
+    <string name="plain_formulas">Actualiza Android System WebView para ver las fórmulas compuestas</string>
+    <string name="coming_soon">Próximamente</string>
+    <string name="graph_reset">Restablecer la vista</string>
+    <string name="zoom_in">Acercar</string>
+    <string name="zoom_out">Alejar</string>
+    <string name="graph_spoken">Gráfica de %1$s</string>
+    <string name="graph_hint">Toca la curva para leer sus valores</string>
+    <string name="mark_zero">Cero</string>
+    <string name="mark_minimum">Mínimo</string>
+    <string name="mark_maximum">Máximo</string>
+    <string name="mark_intercept">Corte con el eje</string>
+    <string name="graph_undefined">Aquí no tiene valor</string>
+    <string name="calculating">Calculando…</string>
+</resources>

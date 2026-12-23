@@ -1,0 +1,15 @@
+<resources>
+    <style name="Theme.Axioma" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">@font/fluvent_sans</item>
+        <item name="android:windowBackground">@color/window_bg</item>
+        <item name="android:statusBarColor">@color/window_bg</item>
+        <item name="android:navigationBarColor">@color/window_bg</item>
+        <item name="android:colorAccent">@color/accent</item>
+        <item name="android:colorControlActivated">@color/accent</item>
+        <item name="android:colorControlHighlight">@color/pressed_overlay</item>
+        <item name="android:textColorHighlight">@color/accent_tint</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

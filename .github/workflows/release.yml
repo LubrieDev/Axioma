@@ -1,0 +1,78 @@
+name: Release
+
+# Pushing a vX.Y.Z tag builds, signs and checks the packages and publishes them on
+# GitHub Releases. Run by hand from the Actions tab, it only leaves them as an artifact.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  packages:
+    name: Signed packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not match versionName ($version) in app/build.gradle.kts"
+            exit 1
+          fi
+          if [ ! -f "docs/releases/$version.md" ]; then
+            echo "::error::docs/releases/$version.md is missing"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platforms;android-36 build-tools;35.0.0 ndk;28.2.13676358
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-ndk --locked
+
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.AXIOMA_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::The AXIOMA_KEYSTORE_BASE64 secret is missing"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+
+      - name: Test, build, sign and check
+        env:
+          AXIOMA_KEYSTORE_PASSWORD: ${{ secrets.AXIOMA_KEYSTORE_PASSWORD }}
+          AXIOMA_KEY_PASSWORD: ${{ secrets.AXIOMA_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.AXIOMA_KEY_ALIAS }}
+        run: python3 scripts/release.py --keystore "$RUNNER_TEMP/release.jks" --alias "$KEY_ALIAS"
+
+      - name: Remove the key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "artifacts/android/release/$VERSION"/* \
+            --verify-tag --title "Axioma $VERSION" --notes-file "docs/releases/$VERSION.md"
+
+      - name: Save as artifact
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: axioma-packages
+          path: artifacts/android/release/${{ env.VERSION }}

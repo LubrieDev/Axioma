@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="24" viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <title>Trace the curve</title>
+  <path d="M8.5,12A5.5,5.5 0 1,0 19.5,12A5.5,5.5 0 1,0 8.5,12Z"/>
+  <path d="M14,3V8.5 M14,15.5V21 M5,12H10.5 M17.5,12H23"/>
+</svg>

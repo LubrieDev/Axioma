@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="24" viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <title>Controls</title>
+  <path d="M5,7H13 M18,7H23 M5,17H9 M14,17H23"/>
+  <path d="M13,7A2.5,2.5 0 1,0 18,7A2.5,2.5 0 1,0 13,7Z"/>
+  <path d="M9,17A2.5,2.5 0 1,0 14,17A2.5,2.5 0 1,0 9,17Z"/>
+</svg>

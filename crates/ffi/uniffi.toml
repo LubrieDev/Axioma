@@ -1,0 +1,3 @@
+[bindings.kotlin]
+package_name = "org.axioma.engine"
+cdylib_name = "axioma_ffi"

@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/ffi"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = true
+codegen-units = 1
+# The bindings turn a panic into an exception; aborting would close the app.
+panic = "unwind"
+strip = true
+
+# The engine runs on every keystroke; keep it fast in debug builds too.
+[profile.dev.package.axioma-core]
+opt-level = 3
