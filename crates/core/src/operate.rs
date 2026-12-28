@@ -5,22 +5,35 @@
 
 use crate::EvaluationError;
 use crate::algebra::*;
+use crate::answer::Writer;
 use crate::calculus::{derivative, gaussian, primitive, solve_linear};
+use crate::complex;
 use crate::eval;
 use crate::expr::{Expr, add, int, lower, mul, neg, trig};
+use crate::format::Decimal;
 use crate::limit::{self, Limit, Point};
+use crate::matrix::{self, Eigenvalues, Worked, is_matrix};
 use crate::num::{Nat, Rational};
+use crate::numbers::{self, Continued};
 use crate::poly::Poly;
+use crate::print;
 use crate::real::{self, Real};
+use crate::rewrite;
 use crate::series::{self, Factorials};
 use crate::solve;
-use crate::syntax::{Node, Operation, Side, main_variable};
+use crate::stats;
+use crate::syntax::{Bracket, Function, Node, Operation, Side, main_variable};
+use crate::taylor;
 use std::cmp::Ordering;
 
 type Result<T> = std::result::Result<T, EvaluationError>;
 
 const MAX_TERMS: i64 = 2000;
+/// Terms times their size, so that a sum inside another stays answerable.
+const MAX_WORK: usize = 60_000;
 const MAX_ORDER: i64 = 20;
+const MAX_DEGREE: usize = 12;
+const CONVERGENTS: usize = 8;
 
 /// What an operation gives. Only a value can take part in a longer expression.
 #[derive(Clone, Debug)]
@@ -32,6 +45,15 @@ pub enum Outcome {
     Primitive(Expr),
     /// `true` for −∞.
     Infinite(bool),
+    Matrix(Worked),
+    /// A relation that holds or not.
+    Verdict(bool),
+    /// Written its own way, and what it is worth in a longer expression.
+    Written {
+        latex: String,
+        text: String,
+        value: Option<Expr>,
+    },
     /// Quadrature in double precision, without a proven error.
     Decimal(f64),
 }
@@ -42,7 +64,12 @@ pub fn value(node: &Node, degrees: bool) -> Result<Expr> {
         Outcome::Value(found) | Outcome::Primitive(found) => Ok(found),
         // Multiplies the factors out again.
         Outcome::Shown(found) => map(&found, &mut |child| Ok(child.clone())),
-        Outcome::Infinite(_) | Outcome::Decimal(_) => Err(EvaluationError::NotSupported),
+        Outcome::Written { value: Some(found), .. } => Ok(found),
+        Outcome::Written { value: None, .. }
+        | Outcome::Matrix(_)
+        | Outcome::Verdict(_)
+        | Outcome::Infinite(_)
+        | Outcome::Decimal(_) => Err(EvaluationError::NotSupported),
     }
 }
 
@@ -50,7 +77,7 @@ fn whole(value: &Expr) -> Result<&Rational> {
     value.as_num().filter(|q| q.is_integer()).ok_or(EvaluationError::NotSupported)
 }
 
-fn point(node: &Node, degrees: bool) -> Result<Point> {
+pub fn point(node: &Node, degrees: bool) -> Result<Point> {
     match node.ungrouped() {
         Node::Infinity => Ok(Point::Infinite(false)),
         Node::Plus(inner) => point(inner, degrees),
@@ -63,6 +90,9 @@ fn point(node: &Node, degrees: bool) -> Result<Point> {
 }
 
 pub fn outcome(node: &Node, degrees: bool) -> Result<Outcome> {
+    if is_matrix(node) {
+        return matrix::evaluate(node, degrees).map(Outcome::Matrix);
+    }
     let Node::Call { operation, variable, side, arguments } = node else {
         return lower(node, degrees).map(Outcome::Value);
     };
@@ -127,6 +157,25 @@ pub fn outcome(node: &Node, degrees: bool) -> Result<Outcome> {
         }
         Operation::Factor => factored(&go(body)?).map(Outcome::Shown),
         Operation::Expand => expand(&go(body)?).map(Outcome::Value),
+        Operation::Apart => {
+            let value = go(body)?;
+            let v = main_variable(body);
+            match rewrite::apart(&value, v, &rewrite::written_below(body, degrees))? {
+                Some(found) => found.sum().map(Outcome::Shown),
+                None => Ok(Outcome::Shown(value)),
+            }
+        }
+        Operation::Together => rewrite::one_fraction(&go(body)?).map(Outcome::Shown),
+        Operation::Complete => rewrite::squares(&go(body)?)?.sum().map(Outcome::Shown),
+        Operation::SplitLogarithms => rewrite::split_logarithms(&go(body)?).map(Outcome::Shown),
+        Operation::JoinLogarithms => rewrite::join_logarithms(&go(body)?).map(Outcome::Shown),
+        Operation::OpenAngles => rewrite::open_angles(&go(body)?).map(Outcome::Shown),
+        Operation::JoinWaves => rewrite::waves(&go(body)?, false).map(Outcome::Shown),
+        Operation::ProductOfWaves => {
+            let value = go(body)?;
+            let found = rewrite::product_of_waves(&value)?;
+            Ok(Outcome::Shown(found.unwrap_or(value)))
+        }
         Operation::Derivative => {
             let order = match arguments.get(1) {
                 Some(order) => whole(&go(order)?)?
@@ -151,7 +200,16 @@ pub fn outcome(node: &Node, degrees: bool) -> Result<Outcome> {
         Operation::Integral if arguments.len() < 3 => {
             primitive(&go(body)?, v).map(Outcome::Primitive).ok_or(EvaluationError::NotSupported)
         }
-        Operation::Integral => definite(&go(body)?, v, point(&arguments[1], degrees)?, point(&arguments[2], degrees)?),
+        Operation::Integral => {
+            let (from, to) = (point(&arguments[1], degrees)?, point(&arguments[2], degrees)?);
+            // √(u)² is simplified to u, which forgets where there is no value.
+            if let (Point::At(from), Point::At(to)) = (&from, &to)
+                && leaves_reals(body, v, real::estimate(from), real::estimate(to), degrees)
+            {
+                return Err(EvaluationError::NotReal);
+            }
+            definite(&go(body)?, v, from, to)
+        }
         Operation::Limit => {
             let (f, at) = (go(body)?, point(&arguments[1], degrees)?);
             let found = match side {
@@ -176,7 +234,234 @@ pub fn outcome(node: &Node, degrees: bool) -> Result<Outcome> {
             each(&f, v, &from, &to)?.into_iter().try_fold(int(1), |acc, term| mul(vec![acc, term])).map(Outcome::Value)
         }
         Operation::Solve => Err(EvaluationError::NotSupported),
+        Operation::IsPrime => numbers::is_prime(whole(&go(body)?)?).map(Outcome::Verdict),
+        Operation::NextPrime | Operation::PreviousPrime => {
+            let below = *operation == Operation::PreviousPrime;
+            Ok(number(numbers::neighbour(whole(&go(body)?)?, below)?))
+        }
+        Operation::Totient => numbers::totient(whole(&go(body)?)?).map(number),
+        Operation::Divisors => {
+            let found = numbers::divisors(whole(&go(body)?)?)?;
+            Ok(listed(found.into_iter().map(Expr::Num).collect()))
+        }
+        Operation::Inverse => {
+            let values = all()?;
+            numbers::inverse(whole(&values[0])?, whole(&values[1])?).map(number)
+        }
+        Operation::PowerModulo => {
+            let values = all()?;
+            numbers::power_modulo(whole(&values[0])?, whole(&values[1])?, whole(&values[2])?).map(number)
+        }
+        Operation::Congruences => {
+            let values = all()?;
+            let pairs = values.iter().map(|value| whole(value).cloned()).collect::<Result<Vec<_>>>()?;
+            if pairs.len() % 2 == 1 {
+                return Err(EvaluationError::NotSupported);
+            }
+            let (x, m) = numbers::congruences(&pairs)?;
+            let (x, m) = (Expr::Num(x), Expr::Num(m));
+            Ok(Outcome::Written {
+                latex: format!("x\\equiv {}\\;(\\mathrm{{mod}}\\;{})", print::latex(&x), print::latex(&m)),
+                text: format!("x≡{} (mod {})", print::text(&x), print::text(&m)),
+                value: Some(x),
+            })
+        }
+        Operation::Continued | Operation::Convergents => {
+            let count = match arguments.get(1) {
+                Some(count) => {
+                    let count = whole(&go(count)?)?.to_i64().and_then(|n| usize::try_from(n).ok());
+                    Some(count.filter(|n| (1..=numbers::MAX_FRACTION_TERMS).contains(n)))
+                }
+                None => None,
+            };
+            let count = count.map(|n| n.ok_or(EvaluationError::NotSupported)).transpose()?;
+            let value = go(body)?;
+            if value.has_unknowns() {
+                return Err(EvaluationError::NotSupported);
+            }
+            if *operation == Operation::Continued {
+                return numbers::continued(&value, count).map(|found| fraction_terms(&found));
+            }
+            // Without a count a periodic fraction would stop at its period.
+            let count = count.or((!matches!(value, Expr::Num(_))).then_some(CONVERGENTS));
+            let found = numbers::continued(&value, count)?;
+            Ok(listed(numbers::convergents(&found.terms).into_iter().map(Expr::Num).collect()))
+        }
+        Operation::Taylor => {
+            let degree = whole(&go(&arguments[2])?)?.to_i64().and_then(|n| usize::try_from(n).ok());
+            let degree = degree.filter(|n| *n <= MAX_DEGREE).ok_or(EvaluationError::NotSupported)?;
+            let at = go(&arguments[1])?;
+            if at.has(v) {
+                return Err(EvaluationError::NotSupported);
+            }
+            let found = taylor::coefficients(&go(body)?, v, &at, degree)?;
+            polynomial_about(&found, &sub(Expr::Var(v), at)?, degrees)
+        }
+        Operation::Tangent => {
+            let at = go(&arguments[1])?;
+            if at.has(v) {
+                return Err(EvaluationError::NotSupported);
+            }
+            let found = taylor::coefficients(&go(body)?, v, &at, 1)?;
+            let start = expand(&sub(found[0].clone(), mul(vec![found[1].clone(), at])?)?)?;
+            line(&found[1], &start, v, degrees)
+        }
+        Operation::Determinant | Operation::Trace | Operation::Rank | Operation::Eigenvalues => {
+            if !is_matrix(body) {
+                return Err(EvaluationError::NotSupported);
+            }
+            let found = matrix::evaluate(body, degrees)?.matrix;
+            match operation {
+                Operation::Determinant => found.determinant().map(Outcome::Value),
+                Operation::Trace => found.trace().map(Outcome::Value),
+                Operation::Rank => found.rank().map(|rank| Outcome::Value(int(rank as i64))),
+                _ => eigenvalues(&found.eigenvalues()?),
+            }
+        }
+        Operation::Reduced => unreachable!("a matrix"),
+        Operation::Conjugate
+        | Operation::RealPart
+        | Operation::ImaginaryPart
+        | Operation::Argument
+        | Operation::Polar => {
+            let found = complex::evaluate(node, degrees)?;
+            if found.is_real() { Ok(Outcome::Value(found.re)) } else { Err(EvaluationError::NotReal) }
+        }
+        Operation::ComplexSolve | Operation::Conic | Operation::DifferentialSolve => Err(EvaluationError::NotSupported),
+        _ => stats::outcome(*operation, arguments, degrees),
     }
+}
+
+fn number(value: Rational) -> Outcome {
+    Outcome::Value(Expr::Num(value))
+}
+
+pub fn listed(values: Vec<Expr>) -> Outcome {
+    let latex = values.iter().map(print::latex).collect();
+    let text: Vec<String> = values.iter().map(print::text).collect();
+    Outcome::Written { latex: print::wrapped(latex, ",\\;"), text: text.join(", "), value: None }
+}
+
+fn fraction_terms(found: &Continued) -> Outcome {
+    let shown: Vec<String> = found.terms.iter().map(Rational::to_string).collect();
+    let (first, rest) = shown.split_first().expect("a whole part");
+    let (plain, repeated) = rest.split_at(rest.len() - found.period);
+    let mut latex = plain.to_vec();
+    let mut text = plain.to_vec();
+    if !repeated.is_empty() {
+        latex.push(format!("\\overline{{{}}}", repeated.join(",")));
+        text.push(format!("({})", repeated.join(", ")));
+    }
+    if found.goes_on {
+        latex.push("\\dots".into());
+        text.push("…".into());
+    }
+    if latex.is_empty() {
+        return Outcome::Written { latex: format!("[{first}]"), text: format!("[{first}]"), value: None };
+    }
+    // The bar over a long period cannot break: it shrinks instead.
+    latex[0] = format!("[{first};\\,{}", latex[0]);
+    latex.last_mut().expect("some terms").push(']');
+    Outcome::Written {
+        latex: print::wrapped(latex, ",\\,"),
+        text: format!("[{first}; {}]", text.join(", ")),
+        value: None,
+    }
+}
+
+/// c·tᵏ as it is written, with c in factors when it has letters and that is not much longer.
+fn term(c: &Expr, distance: &Expr, k: usize) -> Expr {
+    let width = |form: &Expr| print::visible_width(&print::latex(form));
+    let shorter = |form: &Expr| c.has_unknowns() && width(form) <= width(c) + 3;
+    let c = factored(c).ok().filter(shorter).unwrap_or_else(|| c.clone());
+    let power = match k {
+        0 => return c,
+        1 => distance.clone(),
+        _ => Expr::Pow(Box::new(distance.clone()), Box::new(int(k as i64))),
+    };
+    match c {
+        Expr::Num(q) if q.is_one() => power,
+        Expr::Mul(items) => Expr::Mul(items.into_iter().chain([power]).collect()),
+        c => Expr::Mul(vec![c, power]),
+    }
+}
+
+/// Σ cₖ·tᵏ in the order of its powers, with t in brackets when it is x − a.
+fn polynomial_about(coefficients: &[Expr], distance: &Expr, degrees: bool) -> Result<Outcome> {
+    let powers = coefficients.iter().enumerate().map(|(k, c)| match k {
+        0 => Ok(c.clone()),
+        _ => mul(vec![c.clone(), Expr::Pow(Box::new(distance.clone()), Box::new(int(k as i64)))]),
+    });
+    let value = add(powers.collect::<Result<_>>()?)?;
+    let mark = hidden(91);
+    let apart = !matches!(distance, Expr::Var(_));
+    let place = if apart { Expr::Var(mark) } else { distance.clone() };
+    let terms = coefficients.iter().enumerate().filter(|(_, c)| !c.is_zero());
+    let mut terms: Vec<Expr> = terms.map(|(k, c)| term(c, &place, k)).collect();
+    if terms.is_empty() {
+        terms.push(int(0));
+    }
+    let shown = |value: &Expr| if degrees { crate::expr::in_degrees(value) } else { Ok(value.clone()) };
+    let (latex, text) = print::in_order(&terms.iter().map(shown).collect::<Result<Vec<_>>>()?);
+    let (inside, plain) = print::separate_terms(&shown(distance)?);
+    let bracketed = crate::syntax::bracketed(&inside, Bracket::Round);
+    // Alone in a numerator it needs no brackets.
+    let alone = format!("{{{inside}}}");
+    let written = |piece: String| piece.replace(&format!("{{{mark}}}"), &alone).replace(mark, &bracketed);
+    let latex = latex.into_iter().map(written).collect();
+    Ok(Outcome::Written {
+        latex: print::wrapped(latex, ""),
+        text: text.replace(mark, &format!("({plain})")),
+        value: Some(value),
+    })
+}
+
+/// y = mx + b.
+fn line(slope: &Expr, start: &Expr, v: char, degrees: bool) -> Result<Outcome> {
+    let value = add(vec![mul(vec![slope.clone(), Expr::Var(v)])?, start.clone()])?;
+    let terms = [(slope, 1), (start, 0)].into_iter().filter(|(c, _)| !c.is_zero());
+    let mut terms: Vec<Expr> = terms.map(|(c, k)| term(c, &Expr::Var(v), k)).collect();
+    if terms.is_empty() {
+        terms.push(int(0));
+    }
+    let shown = terms.iter().map(|term| if degrees { crate::expr::in_degrees(term) } else { Ok(term.clone()) });
+    let (latex, text) = print::in_order(&shown.collect::<Result<Vec<_>>>()?);
+    Ok(Outcome::Written {
+        latex: format!("y={}", print::wrapped(latex, "")),
+        text: format!("y={text}"),
+        value: Some(value),
+    })
+}
+
+fn eigenvalues(all: &Eigenvalues) -> Result<Outcome> {
+    let (mut latex, mut text) = (Vec::new(), Vec::new());
+    for one in &all.found {
+        let (mut line, mut words) = if one.exact {
+            (format!("\\lambda ={}", print::latex(&one.value)), format!("λ={}", print::text(&one.value)))
+        } else {
+            let shown = Decimal::of_rational(one.value.as_num().expect("decimals"), 12);
+            (format!("\\lambda \\approx {}", shown.latex()), format!("λ≈{}", shown.text()))
+        };
+        for (index, vector) in one.vectors.iter().enumerate() {
+            let entries: Vec<String> = vector.iter().map(print::latex).collect();
+            let mark = if index == 0 { ":\\;" } else { ",\\;" };
+            line.push_str(&format!("{mark}{}", print::column(&entries.join("\\\\"))));
+            let entries: Vec<String> = vector.iter().map(print::text).collect();
+            words.push_str(&format!("{}({})", if index == 0 { ": " } else { ", " }, entries.join(", ")));
+        }
+        latex.push(line);
+        text.push(words);
+    }
+    for one in &all.others {
+        let shown = complex::written(&Writer { options: crate::Options::default() }, &one.value, one.exact)?;
+        latex.push(format!("\\lambda {}{}", if shown.exact { "=" } else { "\\approx " }, shown.latex));
+        text.push(format!("λ{}{}", if shown.exact { "=" } else { "≈" }, shown.text));
+    }
+    let latex = match &latex[..] {
+        [one] => one.clone(),
+        lines => format!("\\begin{{array}}{{@{{}}l@{{}}}}{}\\end{{array}}", lines.join("\\\\[4pt]")),
+    };
+    Ok(Outcome::Written { latex, text: text.join("; "), value: None })
 }
 
 fn of_limit(found: Limit) -> Result<Outcome> {
@@ -215,7 +500,7 @@ fn counted(n: &Rational, k: &Rational, unordered: bool) -> Result<Expr> {
 fn each(f: &Expr, v: char, from: &Expr, to: &Expr) -> Result<Vec<Expr>> {
     let (from, to) = (whole(from)?, whole(to)?);
     let count = to.sub(from).to_i64().ok_or(EvaluationError::ResourceLimit)? + 1;
-    if count > MAX_TERMS {
+    if count > MAX_TERMS || (count.max(0) as usize).saturating_mul(f.size()) > MAX_WORK {
         return Err(EvaluationError::ResourceLimit);
     }
     (0..count.max(0)).map(|i| substitute(f, v, &Expr::Num(from.add(&Rational::from_i64(i))))).collect()
@@ -277,7 +562,9 @@ fn sum_of(f: &Expr, v: char, from: Point, to: Point) -> Result<Outcome> {
     }
     // A geometric series has the same ratio between any two neighbours.
     let next = add(vec![Expr::Var(v), int(1)])?;
-    let ratio = div(term(&next)?, f.clone()).and_then(|r| expand(&r)).ok().filter(|r| !r.has(v));
+    // Dividing and expanding a sum of hundreds of terms takes minutes.
+    let ratio = (f.size() <= 100).then(|| div(term(&next)?, f.clone()).and_then(|r| expand(&r))).and_then(|r| r.ok());
+    let ratio = ratio.filter(|r| !r.has(v));
     let geometric = |ratio: &Expr| -> Result<Expr> { div(int(1), sub(int(1), ratio.clone())?) };
     match to {
         Point::At(to) => {
@@ -314,6 +601,19 @@ fn sum_of(f: &Expr, v: char, from: Point, to: Point) -> Result<Outcome> {
             }
         }
     }
+}
+
+/// Whether a root or a logarithm takes a negative number somewhere in between.
+fn leaves_reals(node: &Node, v: char, from: f64, to: f64, degrees: bool) -> bool {
+    let inside = match node {
+        Node::Apply(Function::Sqrt | Function::Ln, inside) => Some(inside),
+        Node::Log { argument, .. } => Some(argument),
+        _ => None,
+    };
+    let negative = inside.and_then(|inside| Real::of_node(inside, v, degrees)).is_some_and(|inside| {
+        (0..400).any(|i| inside.at(from + (to - from) * (f64::from(i) + 0.5123) / 400.0) < -1e-9)
+    });
+    negative || node.children().into_iter().any(|child| leaves_reals(child, v, from, to, degrees))
 }
 
 fn definite(f: &Expr, v: char, from: Point, to: Point) -> Result<Outcome> {

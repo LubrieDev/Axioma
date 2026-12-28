@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Generated from icons/svg/sun.svg. -->
+<!-- Generated from icons/svg/result_format.svg. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="34dp"
     android:height="29.143dp"
@@ -11,12 +11,19 @@
         android:strokeWidth="1.65"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M10.4,12A3.6,3.6 0 1,0 17.6,12A3.6,3.6 0 1,0 10.4,12Z" />
+        android:pathData="M4,5H10.5 M4,9.3H10.5" />
     <path
         android:fillColor="@android:color/transparent"
         android:strokeColor="#FFFFFFFF"
         android:strokeWidth="1.65"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M20.4,12L22.6,12 M18.53,16.53L20.08,18.08 M14,18.4L14,20.6 M9.47,16.53L7.92,18.08 M7.6,12L5.4,12 M9.47,7.47L7.92,5.92 M14,5.6L14,3.4 M18.53,7.47L20.08,5.92" />
+        android:pathData="M17.5,3.5L9.5,20.5" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.65"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M15.8,14.8C17.6,12.4 18.8,12.8 20,13.7S22.4,14.8 24.2,12.6 M15.8,20C17.6,17.6 18.8,18 20,18.9S22.4,20 24.2,17.8" />
 </vector>

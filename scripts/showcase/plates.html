@@ -1,0 +1,115 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: GPL-3.0-only
+     The pictures of docs/images/. render.py opens it as ?plate=cover&theme=dark&design=file:///…/Design&fonts=file:///…/Fluvent/fonts/variable
+     A picture is a window over a capture: data-box holds the CSS pixels it shows, x0 y0 x1 y1. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Axioma: plates</title>
+<style>
+  body { margin: 0; }
+  .plate { zoom: 1.25; position: relative; box-sizing: border-box; width: 1280px; padding: 80px; overflow: hidden; background: var(--ds-window); color: var(--ds-text); }
+  .plate:not(.on) { display: none; }
+  h1 { margin: 0 0 0 -4px; font: 500 144px/1 "Fluvent Serif", serif; }
+  p { margin: 24px 0 0; color: var(--ds-text-dim); font: 32px/1.35 "Fluvent Sans Serif", sans-serif; }
+  .tag { position: absolute; top: 80px; right: 80px; margin: 0; color: var(--ds-text-dim); font: 24px "Fluvent Mono", monospace; }
+  .pictures { display: flex; gap: 28px; margin-top: 56px; }
+  .picture { position: relative; flex: none; overflow: hidden; border-radius: 28px; box-shadow: 0 0 0 1px var(--ds-border-strong), var(--ds-shadow-float); }
+  .side { display: flex; align-items: center; justify-content: space-between; }
+
+  [data-plate="cover"] { height: 720px; }
+  [data-plate="cover"] h1 { font-size: 168px; }
+  [data-plate="cover"] .side { height: 560px; }
+  [data-plate="cover"] .picture { position: absolute; border-radius: 30px; }
+  [data-plate="cover"] .back { right: 236px; top: 88px; border-radius: 24px; }
+  [data-plate="cover"] .front { right: 64px; top: 56px; }
+
+  /* GitHub asks for 1280 x 640. The phones run off the bottom between two rows of keys. */
+  [data-plate="social"] { zoom: 1; height: 640px; }
+  [data-plate="social"] h1 { font-size: 152px; }
+  [data-plate="social"] .side { height: 480px; }
+  [data-plate="social"] .picture { position: absolute; border-radius: 34px; }
+  [data-plate="social"] .back { right: 254px; top: 124px; border-radius: 30px; }
+  [data-plate="social"] .front { right: 64px; top: 69px; }
+
+  [data-plate="themes"] .picture, [data-plate="steps"] .picture { border-radius: 40px; }
+  [data-plate="themes"] img + img { clip-path: polygon(62% 0, 100% 0, 100% 100%, 38% 100%); }
+  [data-plate="steps"] .picture { border-radius: 28px; }
+</style>
+</head>
+<body>
+<section class="plate" data-plate="cover">
+  <div class="side"><div><h1>Axioma</h1><p>An exact calculator<br>for Android</p></div></div>
+  <div class="picture back" data-capture="graph" data-scheme="other" data-box="0 0 390 844" data-width="250"></div>
+  <div class="picture front" data-capture="ode" data-box="0 0 390 844" data-width="280"></div>
+</section>
+
+<section class="plate" data-plate="social">
+  <div class="side"><div><h1>Axioma</h1><p>An exact calculator<br>for Android</p></div></div>
+  <div class="picture back" data-capture="graph" data-box="0 0 390 844" data-width="290"></div>
+  <div class="picture front" data-capture="ode" data-scheme="other" data-box="0 0 390 844" data-width="330"></div>
+</section>
+
+<section class="plate" data-plate="themes">
+  <div class="side">
+    <div><h1>Light<br>&amp; dark</h1><p>It follows the phone,<br>or the theme you choose</p></div>
+    <div class="picture" data-capture="graph" data-scheme="both" data-box="0 0 390 844" data-width="420"></div>
+  </div>
+</section>
+
+<section class="plate" data-plate="exact">
+  <h1>Exact</h1>
+  <p>Fractions, roots and letters, not rounded decimals</p>
+  <div class="tag">offline</div>
+  <div class="pictures">
+    <div class="picture" data-capture="matrix" data-box="0 80 390 440" data-width="354.6"></div>
+    <div class="picture" data-capture="ode" data-box="0 80 390 440" data-width="354.6"></div>
+    <div class="picture" data-capture="solutions" data-box="0 80 390 440" data-width="354.6"></div>
+  </div>
+</section>
+
+<section class="plate" data-plate="steps">
+  <div class="side">
+    <div><h1>Step<br>by step</h1><p>Each line with the name<br>of its rule</p></div>
+    <div class="picture" data-capture="steps" data-box="17 189 373.5 679.3" data-width="500"></div>
+  </div>
+</section>
+
+<section class="plate" data-plate="graphs">
+  <h1>Graphs</h1>
+  <p>Equations, crossings and a slider for each letter</p>
+  <div class="tag">six curves at once</div>
+  <div class="pictures">
+    <div class="picture" data-capture="graph" data-box="0 64 390 844" data-width="546"></div>
+    <div class="picture" data-capture="sliders" data-box="0 64 390 844" data-width="546"></div>
+  </div>
+</section>
+
+<script>
+const params = new URLSearchParams(location.search);
+const theme = params.get('theme');
+document.documentElement.dataset.theme = theme;
+document.head.insertAdjacentHTML('afterbegin', `<link rel="stylesheet" href="${params.get('design')}/tokens/web/design.css">`);
+// Design carries its own copy of the typefaces, which may be older.
+for (const name of ['Serif', 'Sans Serif', 'Mono']) {
+  const file = `${params.get('fonts')}/Fluvent${name.replace(' ', '')}[wght].ttf`;
+  document.fonts.add(new FontFace(`Fluvent ${name}`, `url("${file}")`, { weight: '400 700' }));
+}
+document.querySelector(`[data-plate="${params.get('plate')}"]`).classList.add('on');
+const other = theme === 'dark' ? 'light' : 'dark';
+for (const box of document.querySelectorAll('.on [data-capture]')) {
+  const [x0, y0, x1, y1] = box.dataset.box.split(' ').map(Number);
+  const s = box.dataset.width / (x1 - x0);
+  box.style.width = `${box.dataset.width}px`;
+  box.style.height = `${Math.round((y1 - y0) * s)}px`;
+  const schemes = { other: [other], both: ['light', 'dark'] }[box.dataset.scheme] ?? [theme];
+  for (const scheme of schemes) {
+    const img = document.createElement('img');
+    img.src = `../../docs/images/app/${box.dataset.capture}-${scheme}.png`;
+    img.style.cssText = `position:absolute; max-width:none; width:${390 * s}px; left:${-x0 * s}px; top:${-y0 * s}px`;
+    box.append(img);
+  }
+}
+</script>
+</body>
+</html>

@@ -185,6 +185,17 @@ impl Approach<'_> {
                 let power = if base.has(self.v) {
                     mul(vec![(**exponent).clone(), ln((**base).clone()).ok()?]).ok()?
                 } else {
+                    if base.as_num().is_some_and(Rational::is_negative) {
+                        let size = crate::poly::compare(&base.as_num()?.abs(), &Rational::one());
+                        return match (go(exponent)?, size) {
+                            (Limit::Value(c), _) => pow((**base).clone(), c).ok().map(Limit::Value),
+                            (_, Ordering::Equal) => Some(Limit::Bounded),
+                            (Limit::Infinite(false), Ordering::Less) | (Limit::Infinite(true), Ordering::Greater) => {
+                                Some(zero())
+                            }
+                            _ => None,
+                        };
+                    }
                     match go(exponent)? {
                         Limit::Value(c) => return pow((**base).clone(), c).ok().map(Limit::Value),
                         Limit::Bounded => return Some(Limit::Bounded),
@@ -292,8 +303,94 @@ impl Approach<'_> {
         self.of(&div(a, b).ok()?, depth + 1).filter(|found| *found != Limit::Bounded)
     }
 
+    /// Whether some part goes round forever, so that two samples prove nothing.
+    fn swings(&self, f: &Expr) -> bool {
+        let here = match f {
+            Expr::Trig(_, x) => x.has(self.v) && !matches!(self.of(x, MAX_DEPTH / 2), Some(Limit::Value(_))),
+            Expr::Pow(base, n) => n.has(self.v) && base.as_num().is_some_and(Rational::is_negative),
+            _ => false,
+        };
+        here || f.children().into_iter().any(|part| self.swings(part))
+    }
+
+    /// Whether a swinging part may reach a pole of its own between two samples.
+    fn may_blow_up(&self, f: &Expr) -> bool {
+        let here = match f {
+            Expr::Trig(Trig::Tan, x) => self.swings(f) && x.has(self.v),
+            Expr::Pow(base, n) if n.as_num().is_none_or(Rational::is_negative) => {
+                self.swings(base) && self.spread(base).is_none_or(|(low, high)| low * high <= 0.0 || high > 50.0 * low)
+            }
+            Expr::Ln(x) | Expr::Log(_, x) => {
+                self.swings(x) && self.spread(x).is_none_or(|(low, high)| low <= 0.0 || high > 50.0 * low)
+            }
+            _ => false,
+        };
+        here || f.children().into_iter().any(|part| self.may_blow_up(part))
+    }
+
+    /// The least and greatest of many samples at every phase, by size when all
+    /// are negative.
+    fn spread(&self, f: &Expr) -> Option<(f64, f64)> {
+        let values = self.phases(f, 20)?;
+        let sign = if values.iter().all(|v| *v < 0.0) { -1.0 } else { 1.0 };
+        let sizes = values.iter().map(|v| v * sign);
+        Some((sizes.clone().fold(f64::MAX, f64::min), sizes.fold(f64::MIN, f64::max)))
+    }
+
+    /// Values at 10^digits + 1, + 2… or as near the point: whole numbers, since
+    /// (−1)ⁿ has no others.
+    fn phases(&self, f: &Expr, digits: usize) -> Option<Vec<f64>> {
+        let far = Rational::integer(false, Nat::pow10(digits));
+        let mut values = Vec::new();
+        for step in 0..40 {
+            let far = far.add(&Rational::from_i64(step));
+            let place = match self.point {
+                Point::Infinite(negative) => Expr::Num(if *negative { far.neg() } else { far }),
+                Point::At(a) => {
+                    let gap = far.recip()?;
+                    add(vec![a.clone(), Expr::Num(if self.below { gap.neg() } else { gap })]).ok()?
+                }
+            };
+            let value = eval::approximate_briefly(&substitute(f, self.v, &place).ok()?).ok()?;
+            values.push(crate::poly::to_f64(&value.precise.to_rational()));
+        }
+        Some(values)
+    }
+
+    /// The limit of something that swings, from many phases of the swing.
+    fn around(&self, f: &Expr) -> Option<Limit> {
+        if self.may_blow_up(f) {
+            return None;
+        }
+        let values = self.phases(f, 20)?;
+        let most = values.iter().fold(0.0f64, |most, v| most.max(v.abs()));
+        let least = values.iter().fold(f64::MAX, |least, v| least.min(v.abs()));
+        if most < 1e-9 {
+            let later = self.phases(f, 40)?.iter().fold(0.0f64, |most, v| most.max(v.abs()));
+            return (later < most * 1e-5).then(zero);
+        }
+        let negative = values[0] < 0.0;
+        if values.iter().any(|v| (*v < 0.0) != negative) || least < 1e-3 && most > 1e3 {
+            return Some(Limit::Bounded);
+        }
+        if most < 50.0 * least && least > 1e9 {
+            return Some(Limit::Infinite(negative));
+        }
+        if most - least > 1e-6 * most {
+            return (most < 1e9).then_some(Limit::Bounded);
+        }
+        (most - least < 1e-12 * most)
+            .then(|| self.sample(f, 40).ok())
+            .flatten()
+            .and_then(|v| recognised(&v))
+            .map(Limit::Value)
+    }
+
     /// Two samples twenty decades apart that agree, matched to an exact number.
     fn settled(&self, f: &Expr) -> Option<Limit> {
+        if self.swings(f) {
+            return self.around(f);
+        }
         let (near, nearer) = (self.sample(f, 20).ok()?, self.sample(f, 40).ok()?);
         let digits = |q: &Rational| crate::poly::to_f64(q).abs().log10();
         let gap = near.sub(&nearer);

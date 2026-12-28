@@ -3,22 +3,15 @@ package org.axioma.calculator
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.Dialog
 import android.content.res.ColorStateList
-import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.view.Window
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.FrameLayout
-import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.Switch
-import android.widget.TextView
 
 /**
  * Preferences and credits, two pages of one Ordo modal laid out like the dialogs of
@@ -28,62 +21,24 @@ class SettingsSheet(
     private val activity: Activity,
     private val settings: CalculatorSettings,
     private val onChange: () -> Unit,
-) : Dialog(activity) {
-    private val back: ImageButton
-    private val title: TextView
-    private val scroll: ScrollView
-
+) : OrdoModal(activity, R.drawable.ic_back, R.string.back) {
     init {
-        requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val edge = activity.px(8f)
-        val button = activity.px(40f)
-        back = activity.iconButton(R.drawable.ic_back, R.string.back).apply { setOnClickListener { showSettings() } }
-        title = activity.label("", 17f).apply {
-            typeface = activity.controlFace
-            gravity = Gravity.CENTER
-            heading()
-        }
-        val header = FrameLayout(activity).apply {
-            setPadding(edge, edge, edge, 0)
-            addView(title, FrameLayout.LayoutParams(MATCH_PARENT, button))
-            addView(back, FrameLayout.LayoutParams(button, button, Gravity.START))
-            addView(
-                activity.iconButton(R.drawable.ic_close, R.string.close).apply { setOnClickListener { dismiss() } },
-                FrameLayout.LayoutParams(button, button, Gravity.END),
-            )
-        }
-        scroll = ScrollView(activity).apply { isVerticalFadingEdgeEnabled = true }
-        setContentView(
-            column().apply {
-                background = activity.surface(activity.getColor(R.color.window_bg), 14f, activity.getColor(R.color.border_strong))
-                clipToOutline = true
-                addView(header)
-                addView(scroll)
-            },
-        )
+        start.setOnClickListener { showSettings() }
         showSettings()
-    }
-
-    override fun show() {
-        super.show()
-        val width = minOf(activity.px(420f), activity.resources.displayMetrics.widthPixels - activity.px(32f))
-        floating(Gravity.CENTER, width)
     }
 
     /** A dialog, unlike an activity, still routes the back gesture here by itself. */
     @SuppressLint("GestureBackNavigation")
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (back.visibility == View.VISIBLE) showSettings() else dismiss()
+        if (start.visibility == View.VISIBLE) showSettings() else dismiss()
     }
 
     private fun page(name: Int, inner: Boolean, content: LinearLayout) {
         title.setText(name)
-        back.visibility = if (inner) View.VISIBLE else View.GONE
+        start.visibility = if (inner) View.VISIBLE else View.GONE
         content.setPadding(activity.px(16f), 0, activity.px(16f), activity.px(16f))
-        scroll.removeAllViews()
-        scroll.addView(content)
-        scroll.scrollTo(0, 0)
+        show(content)
     }
 
     private fun showSettings() = page(
@@ -92,7 +47,7 @@ class SettingsSheet(
         column().apply {
             group(R.string.settings_calculation) {
                 val format = choice(
-                    R.drawable.ic_fraction,
+                    R.drawable.ic_result_format,
                     R.string.result_format,
                     listOf(activity.getString(R.string.result_exact), activity.getString(R.string.result_numerical)),
                     if (settings.exactResults) 0 else 1,
@@ -101,7 +56,7 @@ class SettingsSheet(
                 format.options[0].id = R.id.result_exact
                 format.options[1].id = R.id.result_numerical
                 val digits = CalculatorSettings.DIGITS
-                choice(R.drawable.ic_sliders, R.string.digits, digits.map(Int::toString), digits.indexOf(settings.digits), R.string.digits_help) {
+                choice(R.drawable.ic_decimal_places, R.string.digits, digits.map(Int::toString), digits.indexOf(settings.digits), R.string.digits_help) {
                     settings.digits = digits[it]
                 }
                 choice(
@@ -123,7 +78,7 @@ class SettingsSheet(
                 language.onSelect = { Appearance.useLanguage(activity, Appearance.LANGUAGES[it]) }
                 titled(R.drawable.ic_globe, R.string.language, language)
                 toggle(R.drawable.ic_vibrate, R.string.haptics, null, settings.haptics) { settings.haptics = it }
-                toggle(R.drawable.ic_sun, R.string.keep_screen_on, null, settings.keepScreenOn) { settings.keepScreenOn = it }
+                toggle(R.drawable.ic_screen_on, R.string.keep_screen_on, null, settings.keepScreenOn) { settings.keepScreenOn = it }
             }
             group(R.string.settings_about) {
                 val row = row(activity.getString(R.string.credits), icon = R.drawable.ic_book).apply {
@@ -160,10 +115,6 @@ class SettingsSheet(
             }
         },
     )
-
-    private fun View.heading() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isAccessibilityHeading = true
-    }
 
     private fun column() = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
 

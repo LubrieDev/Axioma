@@ -25,10 +25,14 @@ class ExpressionEditor(
     source: String,
     start: Int,
     end: Int,
+    /** What is wrong with the source, to keep the editor open and say it. */
+    private val problem: (String) -> String? = { null },
+    name: String = activity.getString(R.string.expression),
     private val onApply: (String, Int, Int) -> Unit,
 ) : Dialog(activity) {
 
     private val editor = EditText(activity)
+    private val title = activity.label(name, 15f, R.color.text_dim).apply { maxLines = 4 }
     private val keyboard = KeyboardView(activity).apply { isHapticFeedbackEnabled = CalculatorSettings(activity).haptics }
     private var lastShift = 0L
 
@@ -46,7 +50,7 @@ class ExpressionEditor(
             setPadding(activity.px(16f), 0, activity.px(12f), 0)
         }
         header.addView(
-            activity.label(activity.getString(R.string.expression), 15f, R.color.text_dim),
+            title,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
         header.addView(
@@ -71,7 +75,7 @@ class ExpressionEditor(
             setTextColor(activity.getColor(R.color.text))
             setHintTextColor(activity.getColor(R.color.text_faint))
             setHint(R.string.source_hint)
-            contentDescription = activity.getString(R.string.expression)
+            contentDescription = name
             minLines = 1
             maxLines = 3
             gravity = Gravity.TOP or Gravity.START
@@ -124,6 +128,12 @@ class ExpressionEditor(
     }
 
     private fun apply() {
+        problem(editor.text.toString())?.let {
+            title.text = it
+            title.setTextColor(activity.getColor(R.color.error_text))
+            title.announceForAccessibility(it)
+            return
+        }
         onApply(editor.text.toString(), editor.selectionStart, editor.selectionEnd)
         dismiss()
     }

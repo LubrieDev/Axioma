@@ -41,7 +41,7 @@ class CalculatorKeypad(
     var scientific = false
         private set
 
-    /** Which page of functions is up: main, alternate or algebra. */
+    /** Which page of functions is up: main, alternate, algebra, rewriting, matrices or complex numbers. */
     var page = 0
         private set
 
@@ -350,7 +350,39 @@ class CalculatorKeypad(
             Key("<", "<", R.string.less_than), Key(">", ">", R.string.greater_than), Key(";", ";", R.string.semicolon), negate,
         )
 
-        val PAGES = listOf(FUNCTIONS, ALTERNATE, ALGEBRA)
-        val NEXT_PAGE = listOf(R.string.alternate_functions, R.string.algebra_functions, R.string.main_functions)
+        val REWRITING = listOf(
+            swap, Key("x", "x"), Key("y", "y"), Key(";", ";", R.string.semicolon),
+            Key("apart", "apart", R.string.partial_fractions), Key("together", "together", R.string.single_fraction),
+            Key("complete", "complete", R.string.complete_square), Key("logsplit", "logsplit", R.string.split_logarithms),
+            Key("logjoin", "logjoin", R.string.join_logarithms), Key("texpand", "texpand", R.string.open_angles),
+            Key("tcollect", "tcollect", R.string.waves_as_sum), Key("tfactor", "tfactor", R.string.waves_as_product),
+            Key("gcd", "gcd", R.string.common_divisor), Key("lcm", "lcm", R.string.common_multiple),
+            Key("nCr", "ncr", R.string.combinations), negate,
+        )
+
+        val MATRICES = listOf(
+            swap, Key("2×2", "matrix2", R.string.matrix_two), Key("3×3", "matrix3", R.string.matrix_three), Key("x", "x"),
+            Key("A−1", "^{-1}", R.string.matrix_inverse, 1..2), Key("AT", "^T", R.string.matrix_transpose, 1..1),
+            Key("det", "det", R.string.determinant), Key("rank", "rank", R.string.matrix_rank),
+            Key("rref", "rref", R.string.row_reduce), Key("eig", "eig", R.string.eigenvalues),
+            Key("taylor", "taylor", R.string.taylor_polynomial), Key("tangent", "tangent", R.string.tangent_line),
+            Key("prime", "isprime", R.string.is_prime), Key("divisors", "divisors", R.string.divisors),
+            Key("cfrac", "cfrac", R.string.continued_fraction), negate,
+        )
+
+        val COMPLEX = listOf(
+            swap, Key("i", "i", R.string.imaginary_unit), Key("y′", CalculatorInput.PRIME, R.string.y_prime), Key(";", ";", R.string.semicolon),
+            Key("conj", "conj", R.string.conjugate), Key("arg", "arg", R.string.argument),
+            Key("polar", "polar", R.string.polar_form), Key("csolve", "csolve", R.string.complex_solutions),
+            Key("dsolve", "dsolve", R.string.differential_equation), Key("conic", "conic", R.string.conic),
+            Key("mean", "mean", R.string.mean), Key("stdev", "stdev", R.string.standard_deviation),
+            Key("linreg", "linreg", R.string.linear_regression), Key("quadreg", "quadreg", R.string.quadratic_regression),
+            Key("expreg", "expreg", R.string.exponential_regression), negate,
+        )
+
+        val PAGES = listOf(FUNCTIONS, ALTERNATE, ALGEBRA, REWRITING, MATRICES, COMPLEX)
+        val NEXT_PAGE = listOf(
+            R.string.alternate_functions, R.string.algebra_functions, R.string.rewriting_functions, R.string.matrix_functions, R.string.complex_functions, R.string.main_functions,
+        )
     }
 }

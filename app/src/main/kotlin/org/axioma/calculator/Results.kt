@@ -28,6 +28,12 @@ class CalculationResult(
         Notice.ALL_REALS -> R.string.notice_all_reals
         Notice.HOLDS -> R.string.notice_holds
         Notice.FAILS -> R.string.notice_fails
+        Notice.CIRCLE -> R.string.notice_circle
+        Notice.ELLIPSE -> R.string.notice_ellipse
+        Notice.PARABOLA -> R.string.notice_parabola
+        Notice.HYPERBOLA -> R.string.notice_hyperbola
+        Notice.POINT -> R.string.notice_point
+        Notice.LINES -> R.string.notice_lines
     }
 
     private companion object {
@@ -81,6 +87,7 @@ class SyntaxException(
         SyntaxIssue.REPEATED_LOG_BASE -> R.string.syntax_repeated_log_base
         SyntaxIssue.ARGUMENT_COUNT -> R.string.syntax_argument_count
         SyntaxIssue.MISSING_DIFFERENTIAL -> R.string.syntax_missing_differential
+        SyntaxIssue.MATRIX_ROWS -> R.string.syntax_matrix_rows
     }
 }
 

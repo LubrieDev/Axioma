@@ -1,5 +1,7 @@
 # Axioma
 
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/cover-dark.png"><img src="docs/images/cover-light.png" alt="Axioma, an exact calculator for Android: a graph with three curves and the solution of a differential equation" width="100%"></picture>
+
 An Android calculator with an own Rust mathematical engine, exact fractions and
 radicals, and offline LaTeX rendering. Kotlin uses the Android SDK, the
 [Design](https://github.com/LubrieDev/Design) system and Fluvent Sans Serif;
@@ -8,6 +10,23 @@ MathJax 4.1.3 typesets notation without evaluating mathematics.
 **Version 0.2.0.** The engine was rewritten in Rust and closes the five defect groups
 of 0.1.0. Read the [release notes](docs/releases/0.2.0.md) and the
 [known issues and limitations](docs/user/known-issues.md).
+
+The pictures show the `main` branch. Its graphs, step-by-step work, matrices and
+differential equations are not in 0.2.0; they will be in the next version.
+
+<br><br><br><br><br><br><br><br>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/exact-dark.png"><img src="docs/images/exact-light.png" alt="Exact results: the inverse of a matrix, a differential equation and an equation with a letter, solved for each case" width="100%"></picture>
+
+<br><br><br><br><br><br><br><br>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/steps-dark.png"><img src="docs/images/steps-light.png" alt="Step by step: the integral of x cos(x) by parts, each line with the name of its rule" width="100%"></picture>
+
+<br><br><br><br><br><br><br><br>
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/graphs-dark.png"><img src="docs/images/graphs-light.png" alt="Graphs: a circle, a parabola and a line with their crossings, and a wave with a slider for each letter" width="100%"></picture>
+
+<br><br><br><br><br><br><br><br>
 
 ## Calculator capabilities
 
@@ -27,9 +46,18 @@ of 0.1.0. Read the [release notes](docs/releases/0.2.0.md) and the
   8.0/API 26. Typeset formulas need Android System WebView 86; without it the
   display is plain text. The APK build matrix includes ARM64, ARMv7, x86_64 and x86;
   see [recorded API/ABI validation](docs/development/validation.md) for actual tests.
+- Exact [matrices](docs/user/algebra.md#matrices), Taylor polynomials, continued fractions and
+  number theory.
+- [Rewriting](docs/user/algebra.md#expressions-with-letters): partial fractions, completed squares, logarithms
+  and trigonometric sums and products.
+- [Complex numbers](docs/user/algebra.md#complex-numbers), conics, statistics, regressions and
+  [differential equations](docs/user/algebra.md#differential-equations).
+- [Step-by-step work](docs/user/algebra.md#step-by-step) with the name of each rule.
+- [Graphs](docs/user/algebra.md#graphs) of functions, equations and inequalities in x and y, up to
+  six at once, with their zeros, extremes and intersections, sliders for other letters and a table of
+  values.
 
-Complex numbers, matrices, assignments and step-by-step derivations are not
-implemented, and function graphs are coming soon. A keyboard character
+Assignments and vector products are not implemented. A keyboard character
 or renderable notation does not implement a CAS operation.
 
 | Input | Exact result | Numerical result |

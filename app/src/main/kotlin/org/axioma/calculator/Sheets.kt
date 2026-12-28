@@ -3,16 +3,22 @@ package org.axioma.calculator
 
 import android.app.Activity
 import android.app.Dialog
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.PopupWindow
+import android.widget.ScrollView
+import android.widget.TextView
 
 /** An Ordo menu: a popover with radius 12, its line and the only shadow on screen. */
 class OrdoMenu(private val activity: Activity) {
-    class Item(val icon: Int, val text: Int, val enabled: Boolean = true, val note: Int? = null, val action: () -> Unit)
+    class Item(val icon: Int, val text: Int, val enabled: Boolean = true, val action: () -> Unit)
 
     fun show(anchor: View, items: List<Item>) {
         val list = LinearLayout(activity).apply {
@@ -26,13 +32,7 @@ class OrdoMenu(private val activity: Activity) {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(activity.glyph(item.icon), LinearLayout.LayoutParams(activity.px(24f), activity.px(20f)).apply { marginEnd = activity.px(12f) })
                 addView(activity.label(activity.getString(item.text), 15f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                item.note?.let {
-                    addView(
-                        activity.label(activity.getString(it), 13f, R.color.text_dim),
-                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = activity.px(16f) },
-                    )
-                }
-                contentDescription = listOfNotNull(item.text, item.note).joinToString(", ", transform = activity::getString)
+                contentDescription = activity.getString(item.text)
                 minimumWidth = activity.px(208f)
                 setPadding(activity.px(12f), 0, activity.px(16f), 0)
                 background = activity.control(0, 8f)
@@ -53,6 +53,58 @@ class OrdoMenu(private val activity: Activity) {
         anchor.getLocationInWindow(location)
         popup.showAtLocation(anchor, Gravity.TOP or Gravity.END, activity.px(16f), location[1] + anchor.height - activity.px(4f))
     }
+}
+
+/** A centred Ordo modal: its title between a button at the start and close, over a page that scrolls. */
+abstract class OrdoModal(private val activity: Activity, startIcon: Int, startName: Int) : Dialog(activity) {
+    /** Hidden until there is something for it to do. */
+    protected val start: ImageButton = activity.iconButton(startIcon, startName).apply { visibility = View.GONE }
+    protected val title: TextView = activity.label("", 17f).apply {
+        typeface = activity.controlFace
+        gravity = Gravity.CENTER
+        heading()
+    }
+    private val scroll = ScrollView(activity).apply { isVerticalFadingEdgeEnabled = true }
+    protected val contentWidth = minOf(activity.px(420f), activity.resources.displayMetrics.widthPixels - activity.px(32f))
+
+    init {
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val edge = activity.px(8f)
+        val button = activity.px(40f)
+        val header = FrameLayout(activity).apply {
+            setPadding(edge, edge, edge, 0)
+            addView(title, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, button))
+            addView(start, FrameLayout.LayoutParams(button, button, Gravity.START))
+            addView(
+                activity.iconButton(R.drawable.ic_close, R.string.close).apply { setOnClickListener { dismiss() } },
+                FrameLayout.LayoutParams(button, button, Gravity.END),
+            )
+        }
+        setContentView(
+            LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                background = activity.surface(activity.getColor(R.color.window_bg), 14f, activity.getColor(R.color.border_strong))
+                clipToOutline = true
+                addView(header)
+                addView(scroll)
+            },
+        )
+    }
+
+    override fun show() {
+        super.show()
+        floating(Gravity.CENTER, contentWidth)
+    }
+
+    protected fun show(content: View) {
+        scroll.removeAllViews()
+        scroll.addView(content)
+        scroll.scrollTo(0, 0)
+    }
+}
+
+internal fun View.heading() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) isAccessibilityHeading = true
 }
 
 internal fun Dialog.floating(gravity: Int, width: Int) {

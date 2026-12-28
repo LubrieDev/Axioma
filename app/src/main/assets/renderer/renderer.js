@@ -182,6 +182,8 @@ window.Axioma = (() => {
           svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
           svg.setAttribute('width', width); svg.setAttribute('height', height);
           svg.setAttribute('color', '#ffffff'); svg.style.color = '#ffffff';
+          // The bar of an augmented matrix gets its width from a style sheet the image does not have.
+          svg.querySelectorAll('[data-line]').forEach((line) => line.setAttribute('stroke-width', '40'));
           const image = new Image();
           await new Promise((resolve, reject) => {
             image.onload = resolve; image.onerror = reject;

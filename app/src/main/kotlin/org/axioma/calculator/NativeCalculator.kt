@@ -7,10 +7,14 @@ import org.axioma.engine.Curve
 import org.axioma.engine.EngineException
 import org.axioma.engine.InternalException
 import org.axioma.engine.ResultFormat
+import org.axioma.engine.Step
+import org.axioma.engine.curveParts
 import org.axioma.engine.engineVersion
 import org.axioma.engine.calculate as engineCalculate
 import org.axioma.engine.draft as engineDraft
+import org.axioma.engine.lettersWithValues as engineLetters
 import org.axioma.engine.parse as engineParse
+import org.axioma.engine.steps as engineSteps
 import java.lang.ref.Reference
 
 /**
@@ -32,20 +36,26 @@ object NativeCalculator {
     /** The result format changes the presentation; the continuation stays exact in both. */
     @JvmStatic
     fun calculateMode(source: String, degrees: Boolean, exact: Boolean, digits: Int = 30): CalculationResult = engine {
-        val angle = if (degrees) AngleUnit.DEGREES else AngleUnit.RADIANS
-        val format = if (exact) ResultFormat.EXACT else ResultFormat.NUMERICAL
-        val c = engineCalculate(source, angle, format, digits.toUInt())
+        val c = engineCalculate(source, angle(degrees), format(exact), digits.toUInt())
         CalculationResult(c.exact, c.precise, c.display, c.continuation, c.text, c.latex, c.exactDisplay, c.notice)
     }
 
-    /** The function to draw, or null when the source is not one. */
-    fun curve(source: String, degrees: Boolean): Curve? = try {
-        Curve(source, if (degrees) AngleUnit.DEGREES else AngleUnit.RADIANS)
-    } catch (_: EngineException) {
-        null
-    } catch (_: InternalException) {
-        null
+    /** How the result is reached. */
+    fun steps(source: String, degrees: Boolean, exact: Boolean, digits: Int): List<Step> = engine {
+        engineSteps(source, angle(degrees), format(exact), digits.toUInt())
     }
+
+    /** What to draw for a function, an equation or an inequality in x and y; [values] says what other letters are worth. */
+    fun curve(source: String, degrees: Boolean, values: Map<String, Double> = emptyMap()): Curve = engine { Curve(source, angle(degrees), values) }
+
+    fun lettersWithValues(source: String): List<String> = engine { engineLetters(source) }
+
+    /** The curves an input stands for: a system has several. */
+    fun curveParts(source: String, degrees: Boolean): List<String> = engine { curveParts(source, angle(degrees)) }
+
+    private fun format(exact: Boolean) = if (exact) ResultFormat.EXACT else ResultFormat.NUMERICAL
+
+    private fun angle(degrees: Boolean) = if (degrees) AngleUnit.DEGREES else AngleUnit.RADIANS
 
     @JvmStatic
     fun calculate(source: String, degrees: Boolean): CalculationResult = calculateMode(source, degrees, true)

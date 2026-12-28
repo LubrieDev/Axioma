@@ -29,7 +29,8 @@ See [third-party notices](../../THIRD_PARTY_NOTICES.md) and
 [toolchain notices](../../licenses/README.md). The icons and
 the design system come from [Design](https://github.com/LubrieDev/Design)
 (GPL-3.0-only). The algebra, calculus and curve tracing of the engine are adapted from
-LMath (MIT), whose notice is in `licenses/LMath-MIT.txt`.
+LMath (MIT up to 2.1), whose notice is in `licenses/LMath-MIT.txt`; matrices, series and
+number theory come from LMath 3.0 (GPL-3.0-only).
 
 ## Before binary distribution
 

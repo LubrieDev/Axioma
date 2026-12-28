@@ -17,6 +17,8 @@
 mod algebra;
 mod answer;
 mod calculus;
+mod complex;
+mod conic;
 #[cfg(test)]
 mod consistency;
 mod error;
@@ -24,18 +26,29 @@ mod eval;
 mod expr;
 mod format;
 mod limit;
+mod matrix;
+mod multi;
 mod num;
+mod numbers;
+mod ode;
 mod operate;
+mod plot;
 mod poly;
 mod print;
 mod real;
+mod rewrite;
 mod series;
 mod solve;
+mod stats;
+mod steps;
 mod syntax;
+mod taylor;
 mod trace;
 
 pub use error::{EvaluationError, SyntaxIssue};
-pub use trace::{Curve, Mark, MarkKind, Trace, Viewport};
+pub use plot::{Curve, crossings, letters_with_values, parts};
+pub use steps::{Rule, Step, steps};
+pub use trace::{Mark, MarkKind, Region, Trace, Viewport};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -109,6 +122,13 @@ pub enum Notice {
     /// A relation between numbers that is true, or false.
     Holds,
     Fails,
+    /// The kind of a conic, or what is left of one.
+    Circle,
+    Ellipse,
+    Parabola,
+    Hyperbola,
+    Point,
+    Lines,
 }
 
 const MAX_EXACT_TEXT: usize = 4096;
@@ -137,7 +157,7 @@ pub fn draft(source: &str) -> Result<String, EvaluationError> {
     if source.chars().count() > MAX_SOURCE_CHARS {
         return Err(EvaluationError::syntax(MAX_SOURCE_CHARS, SyntaxIssue::TooLong));
     }
-    syntax::parse_draft(source).map(|node| syntax::to_latex(&node))
+    syntax::parse_draft(source).map(|node| syntax::to_latex(&node)).or_else(|error| syntax::pieces(source).ok_or(error))
 }
 
 /// Exact forms worth showing: numbers, roots, π and e in sums and products.

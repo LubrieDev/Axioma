@@ -55,6 +55,20 @@ pub enum Operation {
     Product,
     Factor,
     Expand,
+    /// Partial fractions.
+    Apart,
+    /// A single fraction.
+    Together,
+    /// Completes the square.
+    Complete,
+    SplitLogarithms,
+    JoinLogarithms,
+    /// sin(x + y) with the sines and cosines of x and y.
+    OpenAngles,
+    /// Products of sines and cosines as a sum.
+    JoinWaves,
+    /// A sum of two sines or cosines as a product.
+    ProductOfWaves,
     Solve,
     Gcd,
     Lcm,
@@ -63,9 +77,79 @@ pub enum Operation {
     Permutations,
     Min,
     Max,
+    IsPrime,
+    NextPrime,
+    PreviousPrime,
+    Divisors,
+    Totient,
+    Inverse,
+    PowerModulo,
+    Congruences,
+    Continued,
+    Convergents,
+    Taylor,
+    Tangent,
+    Determinant,
+    Trace,
+    Rank,
+    Reduced,
+    Eigenvalues,
+    Conjugate,
+    RealPart,
+    ImaginaryPart,
+    Argument,
+    Polar,
+    ComplexSolve,
+    Conic,
+    Mean,
+    Median,
+    Mode,
+    /// Of a sample, or of a whole population when `true`.
+    Variance(bool),
+    Deviation(bool),
+    Regression(Model),
+    DifferentialSolve,
 }
 
+/// The curve that a regression fits to its points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Model {
+    Linear,
+    Quadratic,
+    Cubic,
+    Exponential,
+    Logarithmic,
+    Power,
+}
+
+/// More data than the nodes of an input allow.
+const MAX_DATA: usize = 256;
+
 impl Operation {
+    fn takes_matrix(self) -> bool {
+        use Operation::{Determinant, Eigenvalues, Rank, Reduced, Trace};
+        matches!(self, Determinant | Trace | Rank | Reduced | Eigenvalues) || self.takes_data()
+    }
+
+    /// Whether it writes an expression in another way.
+    pub fn rewrites(self) -> bool {
+        use Operation::*;
+        matches!(self, Factor | Expand | Apart | Together | Complete | SplitLogarithms | JoinLogarithms)
+            || matches!(self, OpenAngles | JoinWaves | ProductOfWaves)
+    }
+
+    /// Whether it works on a list of numbers.
+    pub fn takes_data(self) -> bool {
+        use Operation::{Deviation, Mean, Median, Mode, Regression, Variance};
+        matches!(self, Mean | Median | Mode | Variance(_) | Deviation(_) | Regression(_))
+    }
+
+    /// Whether an argument may be an equation.
+    fn takes_relation(self) -> bool {
+        use Operation::{ComplexSolve, Conic, DifferentialSolve, Solve};
+        matches!(self, Solve | ComplexSolve | Conic | DifferentialSolve)
+    }
+
     /// The fewest and most arguments, without the optional variable.
     fn arity(self) -> (usize, usize) {
         match self {
@@ -74,8 +158,24 @@ impl Operation {
             Operation::Limit => (2, 2),
             Operation::Sum | Operation::Product => (3, 3),
             Operation::Factor | Operation::Expand | Operation::Solve => (1, 1),
+            Operation::Apart | Operation::Together | Operation::Complete => (1, 1),
+            Operation::SplitLogarithms | Operation::JoinLogarithms => (1, 1),
+            Operation::OpenAngles | Operation::JoinWaves | Operation::ProductOfWaves => (1, 1),
             Operation::Mod | Operation::Binomial | Operation::Permutations => (2, 2),
             Operation::Gcd | Operation::Lcm | Operation::Min | Operation::Max => (2, 32),
+            Operation::IsPrime | Operation::NextPrime | Operation::PreviousPrime => (1, 1),
+            Operation::Divisors | Operation::Totient => (1, 1),
+            Operation::Inverse | Operation::Tangent => (2, 2),
+            Operation::PowerModulo | Operation::Taylor => (3, 3),
+            Operation::Congruences => (2, 32),
+            Operation::Continued | Operation::Convergents => (1, 2),
+            Operation::Determinant | Operation::Trace | Operation::Rank => (1, 1),
+            Operation::Reduced | Operation::Eigenvalues => (1, 1),
+            Operation::Conjugate | Operation::RealPart | Operation::ImaginaryPart => (1, 1),
+            Operation::Argument | Operation::Polar | Operation::ComplexSolve | Operation::Conic => (1, 1),
+            Operation::DifferentialSolve => (1, 3),
+            Operation::Mean | Operation::Median | Operation::Mode => (1, MAX_DATA),
+            Operation::Variance(_) | Operation::Deviation(_) | Operation::Regression(_) => (1, MAX_DATA),
         }
     }
 
@@ -88,6 +188,9 @@ impl Operation {
                 | Operation::Sum
                 | Operation::Product
                 | Operation::Solve
+                | Operation::Taylor
+                | Operation::Tangent
+                | Operation::ComplexSolve
         )
     }
 
@@ -100,6 +203,14 @@ impl Operation {
             Operation::Product => "prod",
             Operation::Factor => "factor",
             Operation::Expand => "expand",
+            Operation::Apart => "apart",
+            Operation::Together => "together",
+            Operation::Complete => "complete",
+            Operation::SplitLogarithms => "logsplit",
+            Operation::JoinLogarithms => "logjoin",
+            Operation::OpenAngles => "texpand",
+            Operation::JoinWaves => "tcollect",
+            Operation::ProductOfWaves => "tfactor",
             Operation::Solve => "solve",
             Operation::Gcd => "gcd",
             Operation::Lcm => "lcm",
@@ -108,6 +219,44 @@ impl Operation {
             Operation::Permutations => "npr",
             Operation::Min => "min",
             Operation::Max => "max",
+            Operation::IsPrime => "isprime",
+            Operation::NextPrime => "nextprime",
+            Operation::PreviousPrime => "prevprime",
+            Operation::Divisors => "divisors",
+            Operation::Totient => "totient",
+            Operation::Inverse => "modinv",
+            Operation::PowerModulo => "powmod",
+            Operation::Congruences => "crt",
+            Operation::Continued => "cfrac",
+            Operation::Convergents => "convergents",
+            Operation::Taylor => "taylor",
+            Operation::Tangent => "tangent",
+            Operation::Determinant => "det",
+            Operation::Trace => "tr",
+            Operation::Rank => "rank",
+            Operation::Reduced => "rref",
+            Operation::Eigenvalues => "eig",
+            Operation::Conjugate => "conj",
+            Operation::RealPart => "re",
+            Operation::ImaginaryPart => "im",
+            Operation::Argument => "arg",
+            Operation::Polar => "polar",
+            Operation::ComplexSolve => "csolve",
+            Operation::Conic => "conic",
+            Operation::Mean => "mean",
+            Operation::Median => "median",
+            Operation::Mode => "mode",
+            Operation::Variance(false) => "var",
+            Operation::Variance(true) => "varp",
+            Operation::Deviation(false) => "stdev",
+            Operation::Deviation(true) => "stdevp",
+            Operation::Regression(Model::Linear) => "linreg",
+            Operation::Regression(Model::Quadratic) => "quadreg",
+            Operation::Regression(Model::Cubic) => "cubicreg",
+            Operation::Regression(Model::Exponential) => "expreg",
+            Operation::Regression(Model::Logarithmic) => "logreg",
+            Operation::Regression(Model::Power) => "powreg",
+            Operation::DifferentialSolve => "dsolve",
         }
     }
 }
@@ -130,9 +279,20 @@ pub enum Side {
     Right,
 }
 
-/// Letters that stand for unknowns. `e` is the constant, and `d` and `i` stay
-/// free for differentials and the imaginary unit.
+/// Letters that stand for unknowns. `e` is the constant, `d` marks differentials
+/// and `i` is the imaginary unit.
 const VARIABLES: &str = "abcknptuvxyz";
+/// Letters that are unknowns only in runs of up to two, as in `mx` or `gt`: in
+/// longer ones they are more often part of a misspelt name.
+const SPARSE: &str = "ghjlmqrsw";
+
+/// y′ and y″ in a differential equation, each a letter of its own.
+pub const FIRST: char = 'ẏ';
+pub const SECOND: char = 'ÿ';
+/// The constants of a general solution, which no input can name.
+/// They sort before every letter, so they are written first.
+pub const ONE: char = '\u{1}';
+pub const TWO: char = '\u{2}';
 
 /// Greek letters that stand for unknowns, with their LaTeX names.
 const GREEK: &[(char, &str)] = &[
@@ -153,9 +313,25 @@ const GREEK: &[(char, &str)] = &[
 
 /// How LaTeX writes an unknown.
 pub fn letter_latex(letter: char) -> String {
+    match letter {
+        FIRST | SECOND => return letter_text(letter),
+        ONE => return "C_{1}".into(),
+        TWO => return "C_{2}".into(),
+        _ => {}
+    }
     match GREEK.iter().find(|(greek, _)| *greek == letter) {
         Some((_, name)) => format!("\\{name}"),
         None => letter.to_string(),
+    }
+}
+
+pub fn letter_text(letter: char) -> String {
+    match letter {
+        FIRST => "y'".into(),
+        SECOND => "y''".into(),
+        ONE => "C₁".into(),
+        TWO => "C₂".into(),
+        _ => letter.to_string(),
     }
 }
 
@@ -215,7 +391,7 @@ pub enum Quotient {
     Fraction,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Number {
     pub integer: String,
     pub fraction: String,
@@ -235,6 +411,7 @@ pub enum Node {
     Number(Number),
     Constant(Constant),
     Variable(char),
+    Imaginary,
     Infinity,
     /// An angle in degrees whatever the unit in use.
     Degrees(Box<Node>),
@@ -273,12 +450,19 @@ pub enum Node {
         index: Box<Node>,
         radicand: Box<Node>,
     },
+    /// The entries row by row.
+    Matrix {
+        rows: usize,
+        cells: Vec<Node>,
+    },
+    Transpose(Box<Node>),
 }
 
 impl Node {
     pub fn children(&self) -> Vec<&Node> {
         match self {
-            Node::Number(_) | Node::Constant(_) | Node::Variable(_) | Node::Infinity | Node::Hole => Vec::new(),
+            Node::Number(_) | Node::Constant(_) | Node::Variable(_) | Node::Imaginary => Vec::new(),
+            Node::Infinity | Node::Hole => Vec::new(),
             Node::Degrees(a)
             | Node::Group(a, _)
             | Node::Open(a, _)
@@ -287,6 +471,7 @@ impl Node {
             | Node::Percent(a)
             | Node::Factorial(a)
             | Node::DoubleFactorial(a)
+            | Node::Transpose(a)
             | Node::Apply(_, a) => vec![a],
             Node::Add(a, b)
             | Node::Subtract(a, b)
@@ -296,7 +481,9 @@ impl Node {
             | Node::Compare(a, _, b) => vec![a, b],
             Node::Log { base, argument } => base.iter().chain([argument]).map(|n| &**n).collect(),
             Node::Root { index, radicand } => vec![index, radicand],
-            Node::Call { arguments, .. } | Node::System(arguments) => arguments.iter().collect(),
+            Node::Call { arguments: items, .. } | Node::System(items) | Node::Matrix { cells: items, .. } => {
+                items.iter().collect()
+            }
             Node::Chain(first, rest) => std::iter::once(&**first).chain(rest.iter().map(|(_, node)| node)).collect(),
         }
     }
@@ -318,6 +505,53 @@ impl Node {
 
     /// The letters that stand for something still to be given: the n of a sum
     /// and the x of an area or a limit are not among them.
+    /// A whole number as it would be typed inside brackets.
+    pub fn whole(value: i64) -> Node {
+        let number = Node::Number(Number { integer: value.unsigned_abs().to_string(), ..Number::default() });
+        if value < 0 { Node::Negate(Box::new(number)) } else { number }
+    }
+
+    /// The same input with something in place of a letter that is not bound.
+    pub fn with_letter(&self, name: char, value: &Node) -> Node {
+        let go = |node: &Node| Box::new(node.with_letter(name, value));
+        let all = |nodes: &[Node]| nodes.iter().map(|node| *go(node)).collect::<Vec<_>>();
+        match self {
+            Node::Variable(letter) if *letter == name => Node::Group(Box::new(value.clone()), Bracket::Round),
+            Node::Degrees(a) => Node::Degrees(go(a)),
+            Node::Group(a, bracket) => Node::Group(go(a), *bracket),
+            Node::Negate(a) => Node::Negate(go(a)),
+            Node::Plus(a) => Node::Plus(go(a)),
+            Node::Percent(a) => Node::Percent(go(a)),
+            Node::Factorial(a) => Node::Factorial(go(a)),
+            Node::DoubleFactorial(a) => Node::DoubleFactorial(go(a)),
+            Node::Transpose(a) => Node::Transpose(go(a)),
+            Node::Apply(function, a) => Node::Apply(*function, go(a)),
+            Node::Add(a, b) => Node::Add(go(a), go(b)),
+            Node::Subtract(a, b) => Node::Subtract(go(a), go(b)),
+            Node::Multiply(a, b, style) => Node::Multiply(go(a), go(b), *style),
+            Node::Divide(a, b, style) => Node::Divide(go(a), go(b), *style),
+            Node::Power(a, b) => Node::Power(go(a), go(b)),
+            Node::Compare(a, relation, b) => Node::Compare(go(a), *relation, go(b)),
+            Node::Chain(first, rest) => {
+                Node::Chain(go(first), rest.iter().map(|(relation, node)| (*relation, *go(node))).collect())
+            }
+            Node::System(items) => Node::System(all(items)),
+            Node::Matrix { rows, cells } => Node::Matrix { rows: *rows, cells: all(cells) },
+            Node::Log { base, argument } => {
+                Node::Log { base: base.as_ref().map(|base| go(base)), argument: go(argument) }
+            }
+            Node::Root { index, radicand } => Node::Root { index: go(index), radicand: go(radicand) },
+            Node::Call { operation, variable, side, arguments } => {
+                // The limits of a sum are outside the reach of its letter.
+                let bound = *variable == Some(name);
+                let arguments = arguments.iter().enumerate();
+                let arguments = arguments.map(|(i, node)| if bound && i == 0 { node.clone() } else { *go(node) });
+                Node::Call { operation: *operation, variable: *variable, side: *side, arguments: arguments.collect() }
+            }
+            other => other.clone(),
+        }
+    }
+
     pub fn free_variables(&self) -> Vec<char> {
         let bound = match self {
             Node::Call { operation, variable, arguments, .. }
@@ -363,6 +597,7 @@ enum Token {
     Number(Number),
     Constant(Constant),
     Variable(char),
+    Imaginary,
     Infinity,
     Degree,
     Function(Function),
@@ -395,6 +630,15 @@ enum Token {
     Bar,
     Underscore,
     Semicolon,
+    /// `&` between the entries of a matrix.
+    Cell,
+    /// A matrix, or its determinant when it stands between bars.
+    OpenMatrix {
+        bars: bool,
+    },
+    CloseMatrix,
+    /// The T of a transpose.
+    Transpose,
     Open(Bracket),
     Close(Bracket),
     End,
@@ -408,7 +652,7 @@ struct Lexeme {
     command: bool,
 }
 
-const NAMES: [(&str, Token); 59] = [
+static NAMES: [(&str, Token); 107] = [
     ("sin", Token::Function(Function::Sin)),
     ("cos", Token::Function(Function::Cos)),
     ("tan", Token::Function(Function::Tan)),
@@ -455,6 +699,14 @@ const NAMES: [(&str, Token); 59] = [
     ("prod", Token::Operation(Operation::Product)),
     ("factor", Token::Operation(Operation::Factor)),
     ("expand", Token::Operation(Operation::Expand)),
+    ("apart", Token::Operation(Operation::Apart)),
+    ("together", Token::Operation(Operation::Together)),
+    ("complete", Token::Operation(Operation::Complete)),
+    ("logsplit", Token::Operation(Operation::SplitLogarithms)),
+    ("logjoin", Token::Operation(Operation::JoinLogarithms)),
+    ("texpand", Token::Operation(Operation::OpenAngles)),
+    ("tcollect", Token::Operation(Operation::JoinWaves)),
+    ("tfactor", Token::Operation(Operation::ProductOfWaves)),
     ("solve", Token::Operation(Operation::Solve)),
     ("gcd", Token::Operation(Operation::Gcd)),
     ("lcm", Token::Operation(Operation::Lcm)),
@@ -463,6 +715,46 @@ const NAMES: [(&str, Token); 59] = [
     ("npr", Token::Operation(Operation::Permutations)),
     ("min", Token::Operation(Operation::Min)),
     ("max", Token::Operation(Operation::Max)),
+    ("isprime", Token::Operation(Operation::IsPrime)),
+    ("nextprime", Token::Operation(Operation::NextPrime)),
+    ("prevprime", Token::Operation(Operation::PreviousPrime)),
+    ("divisors", Token::Operation(Operation::Divisors)),
+    ("totient", Token::Operation(Operation::Totient)),
+    ("modinv", Token::Operation(Operation::Inverse)),
+    ("powmod", Token::Operation(Operation::PowerModulo)),
+    ("crt", Token::Operation(Operation::Congruences)),
+    ("cfrac", Token::Operation(Operation::Continued)),
+    ("convergents", Token::Operation(Operation::Convergents)),
+    ("taylor", Token::Operation(Operation::Taylor)),
+    ("tangent", Token::Operation(Operation::Tangent)),
+    ("det", Token::Operation(Operation::Determinant)),
+    ("tr", Token::Operation(Operation::Trace)),
+    ("rank", Token::Operation(Operation::Rank)),
+    ("rref", Token::Operation(Operation::Reduced)),
+    ("eig", Token::Operation(Operation::Eigenvalues)),
+    ("trace", Token::Operation(Operation::Trace)),
+    ("conj", Token::Operation(Operation::Conjugate)),
+    ("re", Token::Operation(Operation::RealPart)),
+    ("im", Token::Operation(Operation::ImaginaryPart)),
+    ("arg", Token::Operation(Operation::Argument)),
+    ("polar", Token::Operation(Operation::Polar)),
+    ("csolve", Token::Operation(Operation::ComplexSolve)),
+    ("croots", Token::Operation(Operation::ComplexSolve)),
+    ("conic", Token::Operation(Operation::Conic)),
+    ("mean", Token::Operation(Operation::Mean)),
+    ("median", Token::Operation(Operation::Median)),
+    ("mode", Token::Operation(Operation::Mode)),
+    ("var", Token::Operation(Operation::Variance(false))),
+    ("varp", Token::Operation(Operation::Variance(true))),
+    ("stdev", Token::Operation(Operation::Deviation(false))),
+    ("stdevp", Token::Operation(Operation::Deviation(true))),
+    ("linreg", Token::Operation(Operation::Regression(Model::Linear))),
+    ("quadreg", Token::Operation(Operation::Regression(Model::Quadratic))),
+    ("cubicreg", Token::Operation(Operation::Regression(Model::Cubic))),
+    ("expreg", Token::Operation(Operation::Regression(Model::Exponential))),
+    ("logreg", Token::Operation(Operation::Regression(Model::Logarithmic))),
+    ("powreg", Token::Operation(Operation::Regression(Model::Power))),
+    ("dsolve", Token::Operation(Operation::DifferentialSolve)),
     ("root", Token::Root),
     ("log", Token::Log),
     ("pi", Token::Constant(Constant::Pi)),
@@ -470,20 +762,78 @@ const NAMES: [(&str, Token); 59] = [
     ("e", Token::Constant(Constant::E)),
 ];
 
+/// The digits from `i`, with the `\,` that LaTeX puts between groups of three.
+fn grouped_digits(chars: &[char], i: &mut usize, digits: &mut String) {
+    let digit = |at: usize| chars.get(at).is_some_and(char::is_ascii_digit);
+    loop {
+        while digit(*i) {
+            digits.push(chars[*i]);
+            *i += 1;
+        }
+        let group = chars[*i..].starts_with(&['\\', ',']) && (*i + 2..*i + 5).all(digit) && !digit(*i + 5);
+        if digits.is_empty() || !group {
+            return;
+        }
+        *i += 2;
+    }
+}
+
+/// Whether the rows of `cases` are values with their conditions, `x^2 & x<0`,
+/// and not the equations of a system, which `&` only aligns: `x &= 3`.
+fn is_piecewise(chars: &[char]) -> bool {
+    let text: String = chars.iter().collect();
+    let body = text.split("\\end{cases}").next().unwrap_or_default();
+    let relates = |cell: &str| {
+        let compares = |c| matches!(c, '=' | '<' | '>' | '≤' | '≥' | '≠');
+        let commands = ["\\le", "\\ge", "\\lt", "\\gt", "\\ne"];
+        let at = commands.iter().filter_map(|name| cell.replace("\\left", "").find(name));
+        cell.find(compares).into_iter().chain(at).min()
+    };
+    body.split("\\\\").any(|row| {
+        row.split_once('&').is_some_and(|(value, condition)| {
+            relates(value).is_none() && !value.trim().is_empty() && relates(condition.trim()).is_some_and(|at| at > 0)
+        })
+    })
+}
+
+/// A function given in pieces, to show it as written although it has no answer.
+pub fn pieces(source: &str) -> Option<String> {
+    let body = source.trim().strip_prefix("\\begin{cases}")?;
+    let body = body.split("\\end{cases}").next()?.trim().trim_end_matches("\\\\");
+    let cell = |cell: &str| parse_draft(cell).map(|node| to_latex(&node)).ok();
+    let row = |row: &str| Some(row.split('&').map(cell).collect::<Option<Vec<_>>>()?.join(" & "));
+    let rows: Option<Vec<_>> = body.split("\\\\").map(row).collect();
+    Some(format!("\\begin{{cases}}{}\\end{{cases}}", rows?.join("\\\\")))
+}
+
+/// r in `rcos t`: a letter right before a function.
+fn scales_a_function(rest: &str, bound: &[char]) -> bool {
+    let mut letters = rest.chars();
+    letters.next().is_some_and(|first| SPARSE.contains(first))
+        && matches!(leading_name(letters.as_str(), bound), Some((_, Token::Function(_))))
+}
+
 fn superscript(c: char) -> Option<char> {
     "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().position(|s| s == c).and_then(|n| char::from_digit(n as u32, 10))
 }
 
+/// The longest name that a run of letters starts with. A bound r keeps `tr` and `re` products.
+fn leading_name(run: &str, bound: &[char]) -> Option<&'static (&'static str, Token)> {
+    let fits = |name: &str| run.starts_with(name) && !(matches!(name, "tr" | "re") && bound.contains(&'r'));
+    NAMES.iter().filter(|(name, _)| fits(name)).max_by_key(|(name, _)| name.len())
+}
+
 /// Whether a run of letters splits completely into names and unknowns, so that
 /// a misspelt name is reported instead of becoming a product of letters.
-fn known_letters(run: &str, bound: &[char]) -> bool {
+fn known_letters(run: &str, short: bool, called: bool, bound: &[char]) -> bool {
     let mut rest = run;
     while let Some(first) = rest.chars().next() {
-        let name = NAMES.iter().filter(|(name, _)| rest.starts_with(name)).map(|(name, _)| name.len()).max();
-        let differential = first == 'd' && rest.len() <= 2;
+        let name = leading_name(rest, bound).map(|(name, _)| name.len());
+        let differential = first == 'd' && (rest.len() <= 2 || !called);
         rest = match name {
             Some(length) => &rest[length..],
-            None if VARIABLES.contains(first) || bound.contains(&first) || differential => &rest[1..],
+            None if VARIABLES.contains(first) || first == 'i' || bound.contains(&first) || differential => &rest[1..],
+            None if SPARSE.contains(first) && (short || scales_a_function(rest, bound)) => &rest[1..],
             None => return false,
         };
     }
@@ -516,6 +866,30 @@ fn plain_group(chars: &[char], start: usize) -> Option<(String, usize)> {
     Some((text.trim().to_string(), open + length + 2))
 }
 
+/// The length of the alignment of an array's columns, such as `{cc|c}` or `{@{}c@{}}`.
+fn column_format(rest: &[char]) -> usize {
+    let mut depth = 0;
+    for (at, c) in rest.iter().enumerate() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return if *c == '}' { at + 1 } else { 0 };
+        }
+    }
+    0
+}
+
+/// The length of the `[4pt]` that LaTeX takes after `\\\\` for more room between rows.
+fn row_gap(rest: &[char]) -> usize {
+    let Some(end) = rest.iter().position(|c| *c == ']').filter(|_| rest[0] == '[') else { return 0 };
+    let inside: String = rest[1..end].iter().collect();
+    let number = inside.trim_end_matches(|c: char| c.is_ascii_alphabetic());
+    if number.len() + 2 == inside.len() && number.parse::<f64>().is_ok() { end + 1 } else { 0 }
+}
+
 /// Whether the tokens so far end in an operand, so that a comma separates.
 fn ends_operand(tokens: &[Lexeme]) -> bool {
     matches!(
@@ -524,6 +898,7 @@ fn ends_operand(tokens: &[Lexeme]) -> bool {
             Token::Number(_)
                 | Token::Constant(_)
                 | Token::Variable(_)
+                | Token::Imaginary
                 | Token::Infinity
                 | Token::Degree
                 | Token::Percent
@@ -532,6 +907,8 @@ fn ends_operand(tokens: &[Lexeme]) -> bool {
                 | Token::Bar
                 | Token::CloseStep(_)
                 | Token::Close(_)
+                | Token::CloseMatrix
+                | Token::Transpose
         )
     )
 }
@@ -541,10 +918,17 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
     let bound = bound_letters(&chars);
     let mut tokens = Vec::new();
     let mut i = 0;
+    let mut matrices = 0;
     let push = |tokens: &mut Vec<Lexeme>, token, position| tokens.push(Lexeme { token, position, command: false });
     while i < chars.len() {
         let c = chars[i];
         let start = i;
+        // Inside a matrix `&` and a comma go to the next entry.
+        if matrices > 0 && (c == '&' || c == ',' && ends_operand(&tokens)) {
+            push(&mut tokens, Token::Cell, start);
+            i += 1;
+            continue;
+        }
         // `$` marks a formula in a note and `&` aligns it: neither means anything here.
         if c.is_whitespace() || matches!(c, '$' | '&' | '~') {
             i += 1;
@@ -559,10 +943,7 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
         if c.is_ascii_digit() || (matches!(c, '.' | ',') && chars.get(i + 1).is_some_and(char::is_ascii_digit)) {
             let mut number =
                 Number { integer: String::new(), fraction: String::new(), comma: false, point: false, exponent: None };
-            while i < chars.len() && chars[i].is_ascii_digit() {
-                number.integer.push(chars[i]);
-                i += 1;
-            }
+            grouped_digits(&chars, &mut i, &mut number.integer);
             let spaced = chars[i..].starts_with(&['{', ',', '}']) && chars.get(i + 3).is_some_and(char::is_ascii_digit);
             let separates = chars.get(i) == Some(&',')
                 && chars.get(i + 1).is_some_and(|c| c.is_whitespace() || c.is_ascii_alphabetic() || *c == '\\');
@@ -570,11 +951,13 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
                 number.point = true;
                 number.comma = spaced || chars[i] == ',';
                 i += if spaced { 3 } else { 1 };
-                while i < chars.len() && chars[i].is_ascii_digit() {
-                    number.fraction.push(chars[i]);
-                    i += 1;
-                }
-                if i < chars.len() && matches!(chars[i], '.' | ',') {
+                grouped_digits(&chars, &mut i, &mut number.fraction);
+                // `mean(1.5, 2.5)`: after a point, a comma goes to the next number.
+                let next: String = chars[i..].iter().skip(1).take_while(|c| c.is_ascii_digit()).collect();
+                let separates = chars.get(i) == Some(&',')
+                    && (chars.get(i + 1).is_some_and(|c| c.is_whitespace())
+                        || !number.comma && chars.get(i + 1 + next.len()) == Some(&'.'));
+                if i < chars.len() && matches!(chars[i], '.' | ',') && !separates {
                     return Err(EvaluationError::syntax(i, SyntaxIssue::RepeatedDecimalMark));
                 }
             }
@@ -618,7 +1001,10 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
                 match symbol {
                     Some('%') => push(&mut tokens, Token::Percent, start),
                     Some(',' | ';' | ':' | '!' | ' ' | '(' | ')' | '[' | ']') => {}
-                    Some('\\') => push(&mut tokens, Token::Semicolon, start),
+                    Some('\\') => {
+                        push(&mut tokens, Token::Semicolon, start);
+                        i += row_gap(&chars[i..]);
+                    }
                     Some('{') => push(&mut tokens, Token::Open(Bracket::Brace), start),
                     Some('}') => push(&mut tokens, Token::Close(Bracket::Brace), start),
                     _ => return Err(EvaluationError::syntax(start, SyntaxIssue::IncompleteCommand)),
@@ -648,8 +1034,10 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
                 }
                 "begin" | "end" => {
                     let known = ["cases", "aligned", "align", "align*", "gathered"];
-                    let Some((_, end)) = plain_group(&chars, i).filter(|(text, _)| known.contains(&text.as_str()))
-                    else {
+                    let grids = ["matrix", "pmatrix", "bmatrix", "vmatrix", "smallmatrix", "array"];
+                    let group = plain_group(&chars, i)
+                        .filter(|(text, _)| known.contains(&text.as_str()) || grids.contains(&text.as_str()));
+                    let Some((text, end)) = group else {
                         return Err(EvaluationError::about(
                             start,
                             SyntaxIssue::UnsupportedCommand,
@@ -657,9 +1045,22 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
                         ));
                     };
                     i = end;
+                    if name == "begin" && text == "cases" && is_piecewise(&chars[i..]) {
+                        return Err(EvaluationError::about(start, SyntaxIssue::UnsupportedCommand, "\\begin{cases}"));
+                    }
                     // The last line may end like the others.
                     if name == "end" && tokens.last().is_some_and(|last| last.token == Token::Semicolon) {
                         tokens.pop();
+                    }
+                    if grids.contains(&text.as_str()) {
+                        let begins = name == "begin";
+                        if begins && text == "array" {
+                            i += column_format(&chars[i..]);
+                        }
+                        matrices = if begins { matrices + 1 } else { i32::max(matrices - 1, 0) };
+                        let token =
+                            if begins { Token::OpenMatrix { bars: text == "vmatrix" } } else { Token::CloseMatrix };
+                        push(&mut tokens, token, start);
                     }
                     continue;
                 }
@@ -673,14 +1074,49 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
                     match (NAMES.iter().find(|(name, _)| *name == lower), letters.next(), letters.next()) {
                         (Some((_, token)), ..) => token.clone(),
                         (_, Some('d'), None) => Token::Differential,
-                        (_, Some(letter), None) if VARIABLES.contains(letter) || bound.contains(&letter) => {
+                        (_, Some('i'), None) if !bound.contains(&'i') => Token::Imaginary,
+                        (_, Some(letter), None)
+                            if VARIABLES.contains(letter) || SPARSE.contains(letter) || bound.contains(&letter) =>
+                        {
                             Token::Variable(letter)
                         }
                         _ => return Err(EvaluationError::about(start, SyntaxIssue::UnsupportedName, text)),
                     }
                 }
+                "imath" => Token::Imaginary,
+                "Re" => Token::Operation(Operation::RealPart),
+                "Im" => Token::Operation(Operation::ImaginaryPart),
+                "arg" => Token::Operation(Operation::Argument),
+                "prime" => {
+                    // y^{\prime}: the caret and its brace go with the mark.
+                    let braced = tokens.last().is_some_and(|last| last.token == Token::Open(Bracket::Brace));
+                    if braced {
+                        tokens.pop();
+                    }
+                    let raised = tokens.last().is_some_and(|last| last.token == Token::Caret);
+                    if raised {
+                        tokens.pop();
+                    }
+                    let mut marks = 1;
+                    while chars[i..].starts_with(&['\\', 'p', 'r', 'i', 'm', 'e']) {
+                        marks += 1;
+                        i += 6;
+                    }
+                    if braced {
+                        if chars.get(i) != Some(&'}') {
+                            return Err(EvaluationError::about(i, SyntaxIssue::Expected, '}'));
+                        }
+                        i += 1;
+                    }
+                    if !(raised && prime(&mut tokens, marks)) {
+                        return Err(EvaluationError::about(start, SyntaxIssue::UnsupportedSymbol, '′'));
+                    }
+                    continue;
+                }
                 "to" | "rightarrow" => Token::Arrow,
                 "infty" => Token::Infinity,
+                "det" => Token::Operation(Operation::Determinant),
+                "top" | "intercal" => Token::Transpose,
                 "circ" | "degree" => Token::Degree,
                 "le" | "leq" | "leqslant" => Token::Relation(Relation::LessEqual),
                 "ge" | "geq" | "geqslant" => Token::Relation(Relation::GreaterEqual),
@@ -740,25 +1176,43 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
             tokens.push(Lexeme { token, position: start, command: true });
             continue;
         }
+        if c == 'T' && !chars.get(i + 1).is_some_and(char::is_ascii_alphabetic) {
+            let mut before = tokens.iter().rev().map(|lexeme| &lexeme.token);
+            let last = before.next();
+            let last = if last == Some(&Token::Open(Bracket::Brace)) { before.next() } else { last };
+            if last == Some(&Token::Caret) {
+                push(&mut tokens, Token::Transpose, start);
+                i += 1;
+                continue;
+            }
+        }
         if c.is_ascii_alphabetic() {
             let mut end = i;
             while end < chars.len() && chars[end].is_ascii_alphabetic() {
                 end += 1;
             }
+            // `tg(30)` is a name that does not exist, not t·g·30, but `mgh` is a product.
+            let called = matches!(chars.get(end), Some('(' | '{' | '['));
+            let short = end - i == 1 || end - i <= 3 && !called;
             // Split a run of letters into known names, longest first, so that
             // `esin` reads as e·sin and `pie` as π·e.
             while i < end {
                 let rest: String = chars[i..end].iter().collect::<String>().to_ascii_lowercase();
-                let matched =
-                    NAMES.iter().filter(|(name, _)| rest.starts_with(name)).max_by_key(|(name, _)| name.len());
-                let Some((name, token)) = matched else {
-                    if (VARIABLES.contains(chars[i]) || bound.contains(&chars[i])) && known_letters(&rest, &bound) {
+                let Some((name, token)) = leading_name(&rest, &bound) else {
+                    let sparse = SPARSE.contains(chars[i]) && (short || scales_a_function(&rest, &bound));
+                    let letter = VARIABLES.contains(chars[i]) || sparse;
+                    if (letter || bound.contains(&chars[i])) && known_letters(&rest, short, called, &bound) {
                         push(&mut tokens, Token::Variable(chars[i]), i);
                         i += 1;
                         continue;
                     }
+                    if chars[i] == 'i' && known_letters(&rest, short, called, &bound) {
+                        push(&mut tokens, Token::Imaginary, i);
+                        i += 1;
+                        continue;
+                    }
                     // The differential of \frac{d}{dx} or \int … dx.
-                    if chars[i] == 'd' && (end - i <= 2) {
+                    if chars[i] == 'd' && (end - i <= 2 || known_letters(&rest, short, called, &bound)) {
                         push(&mut tokens, Token::Differential, i);
                         i += 1;
                         continue;
@@ -766,12 +1220,26 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
                     let unknown: String = chars[i..end].iter().collect();
                     return Err(EvaluationError::about(i, SyntaxIssue::UnsupportedName, unknown));
                 };
+                // re^{iθ} is r times e, not a real part.
+                if rest == "re" && chars.get(end) == Some(&'^') {
+                    push(&mut tokens, Token::Variable('r'), i);
+                    i += 1;
+                    continue;
+                }
                 if *name == "e" && chars[i] == 'E' {
                     return Err(EvaluationError::syntax(i, SyntaxIssue::UppercaseE));
                 }
                 push(&mut tokens, token.clone(), i);
                 i += name.len();
             }
+            continue;
+        }
+        if matches!(c, '\'' | '’' | '′' | '″') {
+            let marks = if c == '″' { 2 } else { 1 };
+            if !prime(&mut tokens, marks) {
+                return Err(EvaluationError::about(start, SyntaxIssue::UnsupportedSymbol, c));
+            }
+            i += 1;
             continue;
         }
         if c == '⁻' && chars.get(i + 1) == Some(&'¹') {
@@ -852,13 +1320,129 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
     while let Some(place) = tokens.iter().position(|lexeme| lexeme.token == Token::Over) {
         as_fraction(&mut tokens, place);
     }
+    leibniz_primes(&mut tokens);
+    letter_d(&mut tokens, &chars);
     Ok(tokens)
+}
+
+/// Turns the y just read into y′, and y′ into y″.
+fn prime(tokens: &mut [Lexeme], marks: usize) -> bool {
+    let Some(Lexeme { token: Token::Variable(letter), .. }) = tokens.last_mut() else { return false };
+    let orders = ['y', FIRST, SECOND];
+    let Some(order) = orders.iter().position(|other| other == letter) else { return false };
+    let Some(raised) = orders.get(order + marks) else { return false };
+    *letter = *raised;
+    true
+}
+
+/// `\frac{dy}{dx}`, `\frac{d^2y}{dx^2}` and `dy/dx` as y′ and y″.
+fn leibniz_primes(tokens: &mut Vec<Lexeme>) {
+    let (open, close) = (Token::Open(Bracket::Brace), Token::Close(Bracket::Brace));
+    let two = Token::Number(Number::integer("2"));
+    let mut start = 0;
+    while start < tokens.len() {
+        let typeset = tokens[start].token == Token::Fraction;
+        let mut at = start;
+        let token = |at: usize| tokens.get(at).map(|lexeme| &lexeme.token);
+        let mut skip = |wanted: &Token| (token(at) == Some(wanted)).then(|| at += 1).is_some();
+        let squared = |skip: &mut dyn FnMut(&Token) -> bool| {
+            skip(&Token::Caret) && {
+                let braced = skip(&open);
+                skip(&two) && (!braced || skip(&close))
+            }
+        };
+        let read = 'read: {
+            if typeset && !(skip(&Token::Fraction) && skip(&open)) || !skip(&Token::Differential) {
+                break 'read None;
+            }
+            let above = squared(&mut skip);
+            let divides = [Token::Divide(Quotient::Slash), Token::Divide(Quotient::Obelus)];
+            if !skip(&Token::Variable('y')) {
+                break 'read None;
+            }
+            let apart = if typeset { skip(&close) && skip(&open) } else { divides.iter().any(&mut skip) };
+            if !apart || !skip(&Token::Differential) || !(skip(&Token::Variable('x')) || skip(&Token::Variable('t'))) {
+                break 'read None;
+            }
+            let below = squared(&mut skip);
+            (above == below && (!typeset || skip(&close))).then_some(if above { SECOND } else { FIRST })
+        };
+        if let Some(letter) = read {
+            let position = tokens[start].position;
+            tokens.splice(start..at, [Lexeme { token: Token::Variable(letter), position, command: false }]);
+        }
+        start += 1;
+    }
+}
+
+/// Reads `\frac{d}{dx}`, `\frac{d^2}{dx^2}`, `d/dx` or `d^2/dx^2` from `start`.
+fn leibniz(tokens: &[Lexeme], start: usize) -> Option<Leibniz> {
+    let mut at = start;
+    let token = |at: usize| tokens.get(at).map(|lexeme| &lexeme.token);
+    let skip = |at: &mut usize, wanted: &Token| (token(*at) == Some(wanted)).then(|| *at += 1);
+    let (open, close) = (Token::Open(Bracket::Brace), Token::Close(Bracket::Brace));
+    let order = |at: &mut usize| -> Option<Option<Number>> {
+        if skip(at, &Token::Caret).is_none() {
+            return Some(None);
+        }
+        let braced = skip(at, &open).is_some();
+        let Some(Token::Number(order)) = token(*at) else { return None };
+        *at += 1;
+        if braced {
+            skip(at, &close)?;
+        }
+        Some(Some(order.clone()))
+    };
+    let typeset = skip(&mut at, &Token::Fraction).is_some();
+    if typeset {
+        skip(&mut at, &open)?;
+    }
+    skip(&mut at, &Token::Differential)?;
+    let above = order(&mut at)?;
+    if typeset {
+        skip(&mut at, &close)?;
+        skip(&mut at, &open)?;
+    } else {
+        matches!(token(at), Some(Token::Divide(_))).then(|| at += 1)?;
+    }
+    skip(&mut at, &Token::Differential)?;
+    let Some(Token::Variable(variable)) = token(at) else { return None };
+    at += 1;
+    let below = order(&mut at)?;
+    if typeset {
+        skip(&mut at, &close)?;
+    }
+    (above == below).then_some(Leibniz { variable: *variable, order: above, end: at })
+}
+
+/// Every `d` that is not part of a derivative or an integral is a letter, as in ad − bc.
+/// `dx` alone stays a differential, and so does the end of a name such as `grad(`.
+fn letter_d(tokens: &mut [Lexeme], chars: &[char]) {
+    if tokens.iter().any(|lexeme| lexeme.token == Token::Operation(Operation::Integral)) {
+        return;
+    }
+    let mut at = 0;
+    while at < tokens.len() {
+        if let Some(mark) = leibniz(tokens, at) {
+            at = mark.end;
+            continue;
+        }
+        if tokens[at].token == Token::Differential {
+            let place = tokens[at].position;
+            let next = chars.get(place + 1);
+            let named = place > 0 && chars[place - 1].is_ascii_alphabetic() && matches!(next, Some('(' | '{' | '['));
+            if !named && !matches!(next, Some('x' | 'y' | 't')) {
+                tokens[at].token = Token::Variable('d');
+            }
+        }
+        at += 1;
+    }
 }
 
 /// `a \over b`, which takes all of its group, as `\frac{a}{b}`.
 fn as_fraction(tokens: &mut Vec<Lexeme>, place: usize) {
-    let opens = |token: &Token| matches!(token, Token::Open(_) | Token::OpenStep(_));
-    let closes = |token: &Token| matches!(token, Token::Close(_) | Token::CloseStep(_));
+    let opens = |token: &Token| matches!(token, Token::Open(_) | Token::OpenStep(_) | Token::OpenMatrix { .. });
+    let closes = |token: &Token| matches!(token, Token::Close(_) | Token::CloseStep(_) | Token::CloseMatrix);
     let mut depth = 0;
     let start = tokens[..place].iter().rposition(|lexeme| {
         depth += i32::from(closes(&lexeme.token)) - i32::from(opens(&lexeme.token));
@@ -1061,7 +1645,8 @@ impl Parser {
                 // `n 2^n`: the power tells it from a slip such as `x2`.
                 Token::Number(_)
                     if self.tokens[self.index + 1].token == Token::Caret
-                        && !matches!(self.tokens[self.index - 1].token, Token::Number(_)) =>
+                        && !matches!(self.tokens[self.index - 1].token, Token::Number(_))
+                        || matches!(self.tokens[self.index - 1].token, Token::Bang | Token::DoubleBang) =>
                 {
                     let right = self.unary()?;
                     left = self.node(Node::Multiply(left, right, Product::Implicit))?;
@@ -1081,9 +1666,11 @@ impl Parser {
                 Token::Bar if self.bars > 0 => return Ok(left),
                 Token::Constant(_)
                 | Token::Variable(_)
+                | Token::Imaginary
                 | Token::Infinity
                 | Token::Operation(_)
                 | Token::OpenStep(_)
+                | Token::OpenMatrix { .. }
                 | Token::Binomial
                 | Token::Function(_)
                 | Token::Log
@@ -1138,6 +1725,14 @@ impl Parser {
         if *self.peek() == Token::Degree {
             self.advance();
             return self.node(Node::Degrees(base));
+        }
+        let braced = *self.peek() == Token::Open(Bracket::Brace);
+        if self.tokens[self.index + usize::from(braced)].token == Token::Transpose {
+            self.index += 1 + usize::from(braced);
+            if braced {
+                self.expect_close(Bracket::Brace)?;
+            }
+            return self.node(Node::Transpose(base));
         }
         let exponent = if *self.peek() == Token::Open(Bracket::Brace) {
             self.advance();
@@ -1198,7 +1793,7 @@ impl Parser {
                 }
                 return self.node(Node::Number(Number::integer(first)));
             }
-            Token::Variable(_) | Token::Constant(_) | Token::Infinity => return self.primary(),
+            Token::Variable(_) | Token::Imaginary | Token::Constant(_) | Token::Infinity => return self.primary(),
             _ => return Err(EvaluationError::syntax(self.position(), SyntaxIssue::MissingBraces)),
         }
         self.advance();
@@ -1208,12 +1803,14 @@ impl Parser {
     }
 
     /// The `⁻¹` between a function name and its argument, in any spelling:
-    /// `sin⁻¹(x)`, `sin^-1(x)` or `\sin^{-1}(x)`.
+    /// `sin⁻¹(x)`, `sin^-1(x)`, `sin^(-1)(x)` or `\sin^{-1}(x)`.
     fn skip_inverse_mark(&mut self) -> bool {
         let one = Token::Number(Number::integer("1"));
         let bare = [Token::Caret, Token::Minus, one.clone()];
         let braced = [Token::Caret, Token::Open(Bracket::Brace), Token::Minus, one, Token::Close(Bracket::Brace)];
-        for mark in [&bare[..], &braced[..]] {
+        let round = [Token::Caret, Token::Open(Bracket::Round), Token::Minus, Token::Number(Number::integer("1"))];
+        let round = [&round[..], &[Token::Close(Bracket::Round)]].concat();
+        for mark in [&bare[..], &braced[..], &round[..]] {
             let next = self.tokens[self.index..].iter().map(|lexeme| &lexeme.token);
             if next.take(mark.len()).eq(mark.iter()) {
                 self.index += mark.len();
@@ -1246,16 +1843,41 @@ impl Parser {
     /// What `\sin` takes without brackets: `2x` and `\frac{1}{2}x` whole, but
     /// only the x of `x e^x` and `x \cos x`.
     fn bare_argument(&mut self) -> Result<Box<Node>> {
-        let leads = matches!(
-            self.peek(),
-            Token::Number(_) | Token::Variable(_) | Token::Constant(Constant::Pi) | Token::Fraction
-        );
+        if *self.peek() == Token::Minus {
+            self.advance();
+            self.enter()?;
+            let argument = self.bare_argument()?;
+            self.depth -= 1;
+            return self.node(Node::Negate(argument));
+        }
+        let continues = |parser: &Parser| match parser.peek() {
+            Token::Variable(_) | Token::Imaginary | Token::Constant(Constant::Pi) => true,
+            Token::Constant(Constant::E) => parser.tokens[parser.index + 1].token != Token::Caret,
+            _ => false,
+        };
+        let leads = continues(self) || matches!(self.peek(), Token::Number(_) | Token::Fraction);
         let mut argument = self.power()?;
-        while leads && matches!(self.peek(), Token::Variable(_) | Token::Constant(Constant::Pi)) {
+        while leads && continues(self) {
             let next = self.power()?;
             argument = self.node(Node::Multiply(argument, next, Product::Implicit))?;
         }
         Ok(argument)
+    }
+
+    /// In LaTeX `\sin^22x` is sin²(2x): without braces the exponent is one digit.
+    fn one_digit_exponent(&mut self) {
+        let next = self.index + 1;
+        let Some(Token::Number(number)) = self.tokens.get(next).map(|lexeme| &lexeme.token) else { return };
+        if *self.peek() != Token::Caret || number.point || number.exponent.is_some() || number.integer.len() < 2 {
+            return;
+        }
+        let (first, rest) = number.integer.split_at(1);
+        let (first, rest) = (Number::integer(first), Number::integer(rest));
+        let position = self.tokens[next].position;
+        self.tokens[next].token = Token::Number(rest);
+        let lexeme = |token| Lexeme { token, position, command: false };
+        let braced = [Token::Open(Bracket::Brace), Token::Number(first), Token::Close(Bracket::Brace)];
+        self.tokens.splice(next..next, braced.map(lexeme));
     }
 
     /// The exponent of `\sin^2 x`, which raises the result.
@@ -1299,44 +1921,8 @@ impl Parser {
         self.tokens.splice(inside..top_end, (inside == top + 1).then_some(one));
     }
 
-    /// Reads `\frac{d}{dx}`, `\frac{d^2}{dx^2}`, `d/dx` or `d^2/dx^2` from `start`.
     fn leibniz(&self, start: usize) -> Option<Leibniz> {
-        let mut at = start;
-        let token = |at: usize| self.tokens.get(at).map(|lexeme| &lexeme.token);
-        let skip = |at: &mut usize, wanted: &Token| (token(*at) == Some(wanted)).then(|| *at += 1);
-        let (open, close) = (Token::Open(Bracket::Brace), Token::Close(Bracket::Brace));
-        let order = |at: &mut usize| -> Option<Option<Number>> {
-            if skip(at, &Token::Caret).is_none() {
-                return Some(None);
-            }
-            let braced = skip(at, &open).is_some();
-            let Some(Token::Number(order)) = token(*at) else { return None };
-            *at += 1;
-            if braced {
-                skip(at, &close)?;
-            }
-            Some(Some(order.clone()))
-        };
-        let typeset = skip(&mut at, &Token::Fraction).is_some();
-        if typeset {
-            skip(&mut at, &open)?;
-        }
-        skip(&mut at, &Token::Differential)?;
-        let above = order(&mut at)?;
-        if typeset {
-            skip(&mut at, &close)?;
-            skip(&mut at, &open)?;
-        } else {
-            matches!(token(at), Some(Token::Divide(_))).then(|| at += 1)?;
-        }
-        skip(&mut at, &Token::Differential)?;
-        let Some(Token::Variable(variable)) = token(at) else { return None };
-        at += 1;
-        let below = order(&mut at)?;
-        if typeset {
-            skip(&mut at, &close)?;
-        }
-        (above == below).then_some(Leibniz { variable: *variable, order: above, end: at })
+        leibniz(&self.tokens, start)
     }
 
     fn call(
@@ -1367,6 +1953,10 @@ impl Parser {
         if self.draft_ended() {
             return self.call(operation, None, Side::Both, vec![Node::Hole]);
         }
+        if matches!(self.peek(), Token::OpenMatrix { .. }) {
+            let matrix = self.primary()?;
+            return self.call(operation, None, Side::Both, vec![*matrix]);
+        }
         let Token::Open(bracket) = *self.peek() else {
             return Err(EvaluationError::syntax(self.position(), SyntaxIssue::MissingArgument));
         };
@@ -1376,7 +1966,7 @@ impl Parser {
         let (mut arguments, mut variable, mut side) = (Vec::new(), None, Side::Both);
         loop {
             self.approach = operation == Operation::Limit && !arguments.is_empty();
-            let argument = if operation == Operation::Solve { self.comparison()? } else { self.sum()? };
+            let argument = if operation.takes_relation() { self.comparison()? } else { self.sum()? };
             if self.approach {
                 side = self.side();
             }
@@ -1387,7 +1977,13 @@ impl Parser {
                         && arguments.len() == 1
                         && variable.is_none()
                         && (*self.peek() == Token::Semicolon
-                            || matches!(operation, Operation::Derivative | Operation::Integral | Operation::Solve)) =>
+                            || matches!(
+                                operation,
+                                Operation::Derivative
+                                    | Operation::Integral
+                                    | Operation::Solve
+                                    | Operation::ComplexSolve
+                            )) =>
                 {
                     variable = Some(name);
                 }
@@ -1402,6 +1998,10 @@ impl Parser {
         self.bars = bars;
         self.expect_close(bracket)?;
         let (fewest, most) = operation.arity();
+        // In taylor(x^3;a;2) the a is the point, not the variable.
+        if operation == Operation::Taylor && arguments.len() + 1 == fewest {
+            arguments.splice(1..1, variable.take().map(Node::Variable));
+        }
         let unbounded = operation == Operation::Integral && arguments.len() == 2;
         if !self.draft && (arguments.len() < fewest || arguments.len() > most || unbounded) {
             return Err(EvaluationError::about(position, SyntaxIssue::ArgumentCount, operation.name()));
@@ -1539,6 +2139,33 @@ impl Parser {
         Ok(point)
     }
 
+    /// The entries of a matrix up to its `\\end`.
+    fn matrix(&mut self) -> Result<Box<Node>> {
+        let mut rows = vec![Vec::new()];
+        loop {
+            let entry = self.inner()?;
+            rows.last_mut().expect("a row").push(*entry);
+            match self.peek() {
+                Token::Cell => {}
+                Token::Semicolon => rows.push(Vec::new()),
+                Token::CloseMatrix => {
+                    self.advance();
+                    break;
+                }
+                _ if self.draft_ended() => break,
+                _ => return Err(EvaluationError::about(self.position(), SyntaxIssue::Expected, "\\end")),
+            }
+            self.advance();
+        }
+        let width = rows.iter().map(Vec::len).max().expect("a row");
+        if !self.draft && rows.iter().any(|row| row.len() != width) {
+            return Err(EvaluationError::syntax(self.position(), SyntaxIssue::MatrixRows));
+        }
+        rows.iter_mut().for_each(|row| row.resize(width, Node::Hole));
+        self.nodes += width * rows.len();
+        self.node(Node::Matrix { rows: rows.len(), cells: rows.into_iter().flatten().collect() })
+    }
+
     fn primary(&mut self) -> Result<Box<Node>> {
         let position = self.position();
         let missing = matches!(
@@ -1548,6 +2175,8 @@ impl Parser {
                 | Token::CloseStep(_)
                 | Token::Relation(_)
                 | Token::Semicolon
+                | Token::Cell
+                | Token::CloseMatrix
                 | Token::Times(_)
                 | Token::Divide(_)
                 | Token::Caret
@@ -1575,6 +2204,9 @@ impl Parser {
                     Some(inverse) if self.skip_inverse_mark() => inverse,
                     _ => function,
                 };
+                if lexeme.command {
+                    self.one_digit_exponent();
+                }
                 let exponent = self.raised()?;
                 let argument = self.argument(lexeme.command)?;
                 let value = self.node(Node::Apply(function, argument))?;
@@ -1645,6 +2277,7 @@ impl Parser {
                 self.node(Node::Root { index, radicand })
             }
             Token::Variable(name) => self.node(Node::Variable(name)),
+            Token::Imaginary => self.node(Node::Imaginary),
             Token::Infinity => self.node(Node::Infinity),
             Token::OpenStep(function) => {
                 self.enter()?;
@@ -1662,6 +2295,12 @@ impl Parser {
                 }
                 self.node(Node::Apply(function, inner))
             }
+            Token::OpenMatrix { bars } => {
+                self.enter()?;
+                let matrix = self.matrix()?;
+                self.depth -= 1;
+                if bars { self.call(Operation::Determinant, None, Side::Both, vec![*matrix]) } else { Ok(matrix) }
+            }
             Token::Binomial => {
                 let arguments = vec![*self.braced()?, *self.braced()?];
                 self.call(Operation::Binomial, None, Side::Both, arguments)
@@ -1676,7 +2315,7 @@ impl Parser {
                 let Some(mark) = self.leibniz(self.index - 1) else { unreachable!() };
                 self.index = mark.end;
                 self.enter()?;
-                let operand = if self.draft_ended() { self.node(Node::Hole)? } else { self.power()? };
+                let operand = if self.draft_ended() { self.node(Node::Hole)? } else { self.product()? };
                 self.depth -= 1;
                 let order = mark.order.map(Node::Number);
                 let arguments = std::iter::once(*operand).chain(order).collect();
@@ -1768,7 +2407,7 @@ fn parse_as(source: &str, draft: bool) -> Result<Box<Node>> {
 /// Content without fractions, roots, powers or tall delimiters can use plain
 /// brackets, which sit closer to a function name than `\left…\right`.
 pub(crate) fn is_flat(latex: &str) -> bool {
-    !["\\frac", "\\sqrt", "^", "\\left", "\\dfrac"].iter().any(|tall| latex.contains(tall))
+    !["\\frac", "\\sqrt", "^", "\\left", "\\dfrac", "\\begin"].iter().any(|tall| latex.contains(tall))
 }
 
 pub(crate) fn bracketed(latex: &str, bracket: Bracket) -> String {
@@ -1852,6 +2491,9 @@ pub fn juxtaposed(left: &str, right: &str) -> String {
     });
     if command_end && right.starts_with(|c: char| c.is_ascii_alphabetic()) {
         format!("{left} {right}")
+    } else if left.ends_with('d') && right.starts_with(['x', 'y', 't']) {
+        // Together they would be a differential.
+        format!("{left}\\,{right}")
     } else {
         format!("{left}{right}")
     }
@@ -1927,6 +2569,7 @@ fn call_latex(operation: Operation, variable: Option<char>, side: Side, argument
             format!("{symbol}_{{{variable}={}}}^{{{}}}{}", bound(1), bound(2), operand(body, false))
         }
         Operation::Solve => to_latex(body),
+        Operation::Conjugate => format!("\\overline{{{}}}", slot(strip(body))),
         Operation::Binomial => format!("\\binom{{{}}}{{{}}}", bound(0), bound(1)),
         _ => {
             let name = match operation {
@@ -1934,12 +2577,110 @@ fn call_latex(operation: Operation, variable: Option<char>, side: Side, argument
                 Operation::Min => "\\min".into(),
                 Operation::Max => "\\max".into(),
                 Operation::Permutations => "\\operatorname{nPr}".into(),
+                Operation::Determinant => "\\det".into(),
+                Operation::Totient => "\\varphi".into(),
+                Operation::Argument => "\\arg".into(),
+                Operation::RealPart => "\\operatorname{Re}".into(),
+                Operation::ImaginaryPart => "\\operatorname{Im}".into(),
                 _ => format!("\\operatorname{{{}}}", operation.name()),
             };
+            // A matrix brings its own brackets.
+            if let ([only], true) = (arguments, operation.takes_matrix()) {
+                if matches!(strip(only), Node::Matrix { .. }) {
+                    return format!("{name}{}", to_latex(strip(only)));
+                }
+            }
             let list: Vec<String> = arguments.iter().map(slot).collect();
             applied(&name, &list.join(";\\,"))
         }
     }
+}
+
+/// Whether it is written as a name and a matrix without brackets around: det[…].
+/// Whether a product written with its sign is shown without it: a×x is ax,
+/// while 2×3 and x×2 need it.
+fn goes_without_sign(a: &Node, b: &Node, left: &str, right: &str) -> bool {
+    fn has_letter(node: &Node) -> bool {
+        matches!(node, Node::Variable(_) | Node::Constant(_) | Node::Imaginary)
+            || node.children().into_iter().any(has_letter)
+    }
+    let mut last = a;
+    while let Node::Multiply(_, next, _) = last {
+        last = next;
+    }
+    let mut first = b;
+    while let Node::Multiply(next, ..) = first {
+        first = next;
+    }
+    let closed = |node: &Node| match node {
+        Node::Variable(_) | Node::Constant(_) | Node::Imaginary | Node::Number(_) => true,
+        Node::Group(inner, _) => !matches!(**inner, Node::Matrix { .. }),
+        Node::Power(base, _) => {
+            matches!(
+                **base,
+                Node::Variable(_) | Node::Constant(_) | Node::Imaginary | Node::Number(_) | Node::Group(..)
+            )
+        }
+        Node::Apply(Function::Abs | Function::Sqrt, _) | Node::Root { .. } => true,
+        Node::Divide(_, _, style) => *style != Quotient::Obelus,
+        _ => false,
+    };
+    // 2×(1/x) would be read as a mixed number.
+    let mixed = matches!(last, Node::Number(_)) && right.starts_with("\\frac");
+    let opens = closed(first) || matches!(first, Node::Apply(..) | Node::Log { .. });
+    let sign_first = |latex: &str| latex.starts_with(|c: char| c.is_ascii_digit() || "+-.".contains(c));
+    (has_letter(last) || has_letter(first))
+        && closed(last)
+        && opens
+        && !mixed
+        && !sign_first(right)
+        && !hides_a_name(left, right)
+}
+
+/// Whether letters that meet would spell a name, as p·i does.
+fn hides_a_name(left: &str, right: &str) -> bool {
+    let start = left
+        .rfind(|c: char| !c.is_ascii_alphabetic())
+        .map_or(0, |at| at + left[at..].chars().next().map_or(1, char::len_utf8));
+    if left[..start].ends_with('\\') {
+        return false;
+    }
+    let before = &left[start..];
+    let after: String = right.chars().take_while(char::is_ascii_alphabetic).collect();
+    let run = format!("{before}{after}").to_ascii_lowercase();
+    (0..before.len())
+        .any(|from| NAMES.iter().any(|(name, _)| run[from..].starts_with(name) && from + name.len() > before.len()))
+}
+
+/// Whether letters written together are read as their product, with what follows them.
+pub fn reads_as_product(run: &str, next: Option<char>) -> bool {
+    // The constant C of an answer cannot be typed, and hides no name.
+    let run = run.trim_start_matches('C');
+    let apart = run.chars().map(String::from).collect::<Vec<_>>().join("·");
+    let after = match next {
+        Some('(') => "(x)",
+        Some('^') => "^2",
+        _ => "",
+    };
+    match (parse(&format!("{run}{after}")), parse(&format!("{apart}{after}"))) {
+        (Ok(together), Ok(apart)) => to_latex(&together) == to_latex(&apart),
+        _ => false,
+    }
+}
+
+fn ends_in_matrix(node: &Node) -> bool {
+    match node {
+        Node::Call { operation, arguments, .. } => {
+            operation.takes_matrix() && matches!(&arguments[..], [only] if matches!(strip(only), Node::Matrix { .. }))
+        }
+        _ => false,
+    }
+}
+
+fn grid(node: &Node) -> String {
+    let Node::Matrix { rows, cells } = node else { return to_latex(node) };
+    let lines = cells.chunks(cells.len() / rows).map(|row| row.iter().map(slot).collect::<Vec<_>>().join("&"));
+    format!("\\begin{{bmatrix}}{}\\end{{bmatrix}}", lines.collect::<Vec<_>>().join("\\\\"))
 }
 
 /// The unknown an operation acts on when none is named: `x` if it is there,
@@ -1949,12 +2690,19 @@ pub fn main_variable(node: &Node) -> char {
 }
 
 pub fn preferred(variables: &[char]) -> char {
-    "xyztnkuvabcpθαβγδελμρστφω".chars().find(|name| variables.contains(name)).unwrap_or('x')
+    variables.iter().copied().min_by_key(|name| preference(*name)).unwrap_or('x')
+}
+
+/// Where a letter stands among the unknowns to solve for.
+pub fn preference(name: char) -> usize {
+    let order = "xyztnkuvwabcpqrsmlhgjθαβγδελμρστφω";
+    order.chars().position(|other| other == name).unwrap_or(order.len())
 }
 
 pub fn to_latex(node: &Node) -> String {
     match node {
         Node::Variable(name) => letter_latex(*name),
+        Node::Imaginary => "i".into(),
         Node::Infinity => "\\infty".into(),
         Node::Degrees(inner) => format!("{}^{{\\circ}}", to_latex(inner)),
         Node::Call { operation, variable, side, arguments } => call_latex(*operation, *variable, *side, arguments),
@@ -1983,14 +2731,20 @@ pub fn to_latex(node: &Node) -> String {
         Node::Number(number) => number_latex(number),
         Node::Constant(Constant::Pi) => "\\pi".into(),
         Node::Constant(Constant::E) => "e".into(),
+        // A matrix brings its own brackets.
+        Node::Group(inner, _) if matches!(**inner, Node::Matrix { .. }) => to_latex(inner),
         Node::Group(inner, bracket) => bracketed(&to_latex(inner), *bracket),
         Node::Negate(inner) => format!("-{}", to_latex(inner)),
         Node::Plus(inner) => format!("+{}", to_latex(inner)),
         Node::Add(a, b) => format!("{}+{}", to_latex(a), to_latex(b)),
         Node::Subtract(a, b) => format!("{}-{}", to_latex(a), to_latex(b)),
         Node::Multiply(a, b, style) => {
-            let (left, right) = (to_latex(a), to_latex(b));
+            let (mut left, right) = (to_latex(a), to_latex(b));
+            if ends_in_matrix(a) && right.starts_with("\\begin{bmatrix}") {
+                left = bracketed(&left, Bracket::Round);
+            }
             match style {
+                Product::Times | Product::Dot if goes_without_sign(a, b, &left, &right) => juxtaposed(&left, &right),
                 Product::Times => format!("{left}\\times {right}"),
                 Product::Dot => format!("{left}\\cdot {right}"),
                 Product::Implicit => juxtaposed(&left, &right),
@@ -2008,6 +2762,8 @@ pub fn to_latex(node: &Node) -> String {
                 }
                 // 1E2^2: the literal already carries an exponent.
                 Node::Number(number) if number.exponent.is_some() => bracketed(&base_latex, Bracket::Round),
+                // det[…]² would be read as the determinant of the square.
+                base if ends_in_matrix(base) => bracketed(&base_latex, Bracket::Round),
                 _ => base_latex,
             };
             format!("{base_latex}^{{{}}}", slot(strip(exponent)))
@@ -2025,6 +2781,8 @@ pub fn to_latex(node: &Node) -> String {
             };
             applied(&name, &slot(argument))
         }
+        Node::Matrix { .. } => grid(node),
+        Node::Transpose(inner) => format!("{}^{{T}}", to_latex(inner)),
         Node::Root { index, radicand } => {
             format!("\\sqrt[{}]{{{}}}", slot(strip(index)), slot(strip(radicand)))
         }

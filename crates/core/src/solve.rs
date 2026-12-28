@@ -10,14 +10,19 @@ use crate::eval;
 use crate::expr::{self, Arc, Expr, Trig, abs, add, arc, int, ln, lower, mul, neg, pow, trig};
 use crate::num::Rational;
 use crate::poly::Poly;
+use crate::print;
 use crate::real::{self, Real};
-use crate::syntax::{Function, Node, Operation, Relation, main_variable};
+use crate::rewrite;
+use crate::syntax::{self, Function, Node, Operation, Relation, main_variable};
+use std::cell::RefCell;
 use std::cmp::Ordering;
 
 type Result<T> = std::result::Result<T, EvaluationError>;
 
 const MAX_DEPTH: usize = 10;
 const ROOT_DIGITS: usize = 45;
+/// Values of the letters worth a line of their own.
+const MAX_SPECIAL: usize = 6;
 /// Repetitions worth listing within given bounds.
 const MAX_MEMBERS: f64 = 200.0;
 /// Where a search by sampling looks for roots.
@@ -51,6 +56,28 @@ impl Zeros {
     }
 }
 
+thread_local! {
+    /// What `zeros` took for other than zero along the way, while someone asks.
+    static SUPPOSED: RefCell<Option<Vec<Expr>>> = const { RefCell::new(None) };
+}
+
+/// The result of `work`, and the values without the unknown it divided by.
+fn supposing<T>(work: impl FnOnce() -> T) -> (T, Vec<Expr>) {
+    let outer = SUPPOSED.replace(Some(Vec::new()));
+    let done = work();
+    (done, SUPPOSED.replace(outer).unwrap_or_default())
+}
+
+fn suppose(value: &Expr) {
+    if value.has_unknowns() {
+        SUPPOSED.with_borrow_mut(|noted| {
+            if let Some(noted) = noted.as_mut().filter(|noted| !noted.contains(value)) {
+                noted.push(value.clone());
+            }
+        });
+    }
+}
+
 fn exact(value: Expr) -> Root {
     Root { value, period: None, exact: true }
 }
@@ -81,6 +108,7 @@ fn both(parts: impl IntoIterator<Item = Option<Zeros>>) -> Option<Zeros> {
 /// outside the domain of the original equation.
 pub fn zeros(f: &Expr, v: char, depth: usize) -> Option<Zeros> {
     if !f.has(v) {
+        suppose(f);
         let zero = f.is_zero() || !f.has_unknowns() && eval::vanishes(f)?;
         return if zero { Some(Zeros::Everywhere) } else { nowhere() };
     }
@@ -94,10 +122,12 @@ pub fn zeros(f: &Expr, v: char, depth: usize) -> Option<Zeros> {
     match f {
         Expr::Mul(items) => {
             // A factor in the denominator is never zero where it exists.
-            let above = items.iter().filter(|item| {
-                item.has(v) && !matches!(item, Expr::Pow(_, e) if expr::split_coefficient(e).0.is_negative())
-            });
-            return both(above.map(|item| zeros(item, v, depth + 1)));
+            let (above, others): (Vec<&Expr>, Vec<&Expr>) = items
+                .iter()
+                .filter(|item| !matches!(item, Expr::Pow(_, e) if expr::split_coefficient(e).0.is_negative()))
+                .partition(|item| item.has(v));
+            others.into_iter().for_each(suppose);
+            return both(above.into_iter().map(|item| zeros(item, v, depth + 1)));
         }
         Expr::Pow(base, e) if !e.has(v) => {
             return if e.as_num().is_some_and(Rational::is_negative) { nowhere() } else { zeros(base, v, depth + 1) };
@@ -115,7 +145,8 @@ pub fn zeros(f: &Expr, v: char, depth: usize) -> Option<Zeros> {
     if bottom.has(v) && top != *f {
         return zeros(&top, v, depth + 1);
     }
-    inverted(f, v, depth)
+    different_waves(f, v, depth)
+        .or_else(|| inverted(f, v, depth))
         .or_else(|| two_powers(f, v, depth))
         .or_else(|| by_kernel(f, v, depth))
         .or_else(|| sine_and_cosine(f, v, depth))
@@ -125,6 +156,7 @@ pub fn zeros(f: &Expr, v: char, depth: usize) -> Option<Zeros> {
         })
         .or_else(|| without_radical(f, v, depth))
         .or_else(|| without_bars(f, v, depth))
+        .or_else(|| by_waves(f, v, depth))
 }
 
 /// The factors of a sum with something in common: x·eˣ − eˣ.
@@ -235,10 +267,24 @@ fn joined_logarithms(f: &Expr, v: char) -> Option<Expr> {
 /// other letters.
 fn by_coefficients(f: &Expr, v: char) -> Option<Zeros> {
     let c = coefficients(f, v)?;
+    if let [_, _] | [_, _, _] = &c[..] {
+        suppose(&c[c.len() - 1]);
+    }
     match &c[..] {
         [b, a] => {
             let value = div(neg(b.clone()).ok()?, a.clone()).ok()?;
             Some(Zeros::At(vec![exact(if value.has_unknowns() { simplified(&value) } else { value })]))
+        }
+        [c0, b, a] if b.is_zero() && (c0.has_unknowns() || a.has_unknowns()) => {
+            let value = simplified(&expand(&div(neg(c0.clone()).ok()?, a.clone()).ok()?).ok()?);
+            let root = match crate::multi::signless_root(&value) {
+                Some(root) => root,
+                None => match sqrt(factored(&value).unwrap_or(value)).ok()? {
+                    Expr::Abs(inside) => *inside,
+                    root => root,
+                },
+            };
+            Some(Zeros::At(vec![exact(neg(root.clone()).ok()?), exact(root)]))
         }
         [c0, b, a] => {
             let four = mul(vec![int(-4), a.clone(), c0.clone()]).ok()?;
@@ -249,6 +295,7 @@ fn by_coefficients(f: &Expr, v: char) -> Option<Zeros> {
             }
             let square = factored(&discriminant).ok().filter(|_| discriminant.has_unknowns());
             let root = match square {
+                Some(_) if let Some(root) = crate::multi::signless_root(&discriminant) => Ok(root),
                 // √(a²b²) with letters: ± covers both signs, so the bars can go.
                 Some(form) => map(&form, &mut |child| Ok(child.clone())).and_then(sqrt).map(|r| match r {
                     Expr::Abs(inside) => *inside,
@@ -273,6 +320,12 @@ fn by_coefficients(f: &Expr, v: char) -> Option<Zeros> {
 
 /// `c·g(w) + d = 0` with the unknown inside one function.
 fn inverted(f: &Expr, v: char, depth: usize) -> Option<Zeros> {
+    let (function, value) = isolated(f, v)?;
+    undone(&function, &value, v, depth)
+}
+
+/// `c·g(x) + d = 0` as `g(x) = -d/c`, with the unknown only inside g.
+fn isolated(f: &Expr, v: char) -> Option<(Expr, Expr)> {
     let terms = match f {
         Expr::Add(items) => items.clone(),
         other => vec![other.clone()],
@@ -284,8 +337,10 @@ fn inverted(f: &Expr, v: char, depth: usize) -> Option<Zeros> {
         other => (vec![other.clone()], Vec::new()),
     };
     let [function] = &inside[..] else { return None };
-    let value = div(neg(add(without).ok()?).ok()?, mul(outside).ok()?).ok()?;
-    undone(function, &value, v, depth)
+    let outside = mul(outside).ok()?;
+    suppose(&outside);
+    let value = div(neg(add(without).ok()?).ok()?, outside).ok()?;
+    Some((function.clone(), value))
 }
 
 /// Solves `g(w) = c` for the unknown inside `w`.
@@ -294,9 +349,12 @@ fn undone(function: &Expr, c: &Expr, v: char, depth: usize) -> Option<Zeros> {
     let sign = || if c.has_unknowns() { None } else { eval::sign(c).ok()? };
     match function {
         Expr::Pow(base, e) if !base.has(v) => {
-            if sign()? != Ordering::Greater {
+            // At the top, `range` says what the letters must satisfy.
+            let open = depth == 0 && c.has_unknowns() && (expr::known_positive(base) || base.has_unknowns());
+            if !open && sign()? != Ordering::Greater {
                 return nowhere();
             }
+            suppose(&ln((**base).clone()).ok()?);
             same(
                 e,
                 div(ln(c.clone()).ok()?, ln((**base).clone()).ok()?).ok().and_then(|q| {
@@ -317,7 +375,8 @@ fn undone(function: &Expr, c: &Expr, v: char, depth: usize) -> Option<Zeros> {
             }
             let root = pow(c.clone(), Expr::Num(q.recip()?)).ok()?;
             if q.numerator().is_even() {
-                if sign()? == Ordering::Less {
+                // With letters, the root itself says they cannot be negative.
+                if !(depth == 0 && c.has_unknowns()) && sign()? == Ordering::Less {
                     return nowhere();
                 }
                 return both([same(w, root.clone()), same(w, neg(root).ok()?)]);
@@ -343,6 +402,8 @@ fn undone(function: &Expr, c: &Expr, v: char, depth: usize) -> Option<Zeros> {
             let turn = |n: i64| mul(vec![int(n), pi()]).ok();
             let families: Vec<(Expr, Expr)> = match kind {
                 Trig::Tan => vec![(arc(Arc::Tan, c.clone()).ok()?, turn(1)?)],
+                Trig::Sin if c.is_zero() => vec![(int(0), turn(1)?)],
+                Trig::Cos if c.is_zero() => vec![(mul(vec![half(), pi()]).ok()?, turn(1)?)],
                 Trig::Sin | Trig::Cos => {
                     let kind = if *kind == Trig::Sin { Arc::Sin } else { Arc::Cos };
                     let first = match arc(kind, c.clone()) {
@@ -355,11 +416,15 @@ fn undone(function: &Expr, c: &Expr, v: char, depth: usize) -> Option<Zeros> {
                 }
             };
             let (a, b) = linear(w, v)?;
+            suppose(&a);
+            // (a − b)x/2 = u is x = 2u/(a − b).
+            let (a, scale) = cleared(&a).ok()?;
+            let scale = Expr::Num(Rational::integer(false, scale));
             let mut found = Vec::new();
             for (angle, period) in families {
                 found.push(Root {
-                    value: div(sub(angle, b.clone()).ok()?, a.clone()).ok()?,
-                    period: Some(abs(div(period, a.clone()).ok()?).ok()?),
+                    value: div(mul(vec![scale.clone(), sub(angle, b.clone()).ok()?]).ok()?, a.clone()).ok()?,
+                    period: Some(abs(div(mul(vec![scale.clone(), period]).ok()?, a.clone()).ok()?).ok()?),
                     exact: true,
                 });
             }
@@ -400,7 +465,7 @@ fn merged(roots: Vec<Root>) -> Vec<Root> {
                 }
             }
         }
-        return found;
+        return without_repeats(found);
     }
 }
 
@@ -476,6 +541,129 @@ fn by_kernel(f: &Expr, v: char, depth: usize) -> Option<Zeros> {
         }
     }
     None
+}
+
+/// Sines and cosines of several angles, once no two of them multiply each
+/// other: nothing is left of an identity, and what is left of an equation is a
+/// polynomial in the cosine of the angle that the others are multiples of.
+fn by_waves(f: &Expr, v: char, depth: usize) -> Option<Zeros> {
+    if !parts(f, v).iter().any(|part| matches!(part, Expr::Trig(..))) {
+        return None;
+    }
+    let flat = rewrite::waves(&together(&rewrite::without_tangents(f).ok()?).ok()?.0, true).ok()?;
+    if let Some(found) = different_waves(&flat, v, depth).or_else(|| by_multiples(&flat, v, depth)) {
+        return Some(found);
+    }
+    (flat != *f).then(|| zeros(&flat, v, depth + 1))?
+}
+
+/// sin u = sin w, by the product that their difference is.
+fn different_waves(f: &Expr, v: char, depth: usize) -> Option<Zeros> {
+    let product = rewrite::product_of_waves(f).ok()??;
+    let Expr::Mul(items) = &product else { return None };
+    let turning = |item: &&Expr| matches!(item, Expr::Trig(..)) && item.has(v);
+    (items.iter().filter(turning).count() == 2).then(|| zeros(&product, v, depth + 1))?
+}
+
+fn by_multiples(f: &Expr, v: char, depth: usize) -> Option<Zeros> {
+    const MOST: u64 = 12;
+    let Expr::Add(terms) = f else { return None };
+    let mut level = Rational::zero();
+    let mut waves = Vec::new();
+    for term in terms {
+        let (c, wave) = expr::split_coefficient(term);
+        match wave {
+            Expr::Num(_) => level = level.add(&c),
+            Expr::Trig(kind @ (Trig::Sin | Trig::Cos), angle) if angle.has(v) => waves.push((c, kind, *angle)),
+            _ => return None,
+        }
+    }
+    // The angle that divides all of them.
+    let first = waves.first()?.2.clone();
+    let ratios = waves.iter().map(|(_, _, angle)| ratio(angle, &first)).collect::<Option<Vec<_>>>()?;
+    let shared = ratios.iter().skip(1).fold(ratios[0].abs(), |a, b| {
+        let top = a.numerator().mul(b.denominator()).gcd(&b.numerator().mul(a.denominator()));
+        Rational::new(false, top, a.denominator().mul(b.denominator()))
+    });
+    let angle = mul(vec![Expr::Num(shared.clone()), first]).ok()?;
+    let x = Poly::unknown();
+    let twice = x.scale(&Rational::from_i64(2));
+    // cos nw = P(cos w) and sin nw = sin w·Q(cos w)
+    let (mut of_cosines, mut of_sines) = (Poly::constant(level), Poly::constant(Rational::zero()));
+    for ((c, kind, _), ratio) in waves.iter().zip(&ratios) {
+        let n = ratio.div(&shared)?;
+        let size = n.numerator().to_u64().filter(|n| *n <= MOST)?;
+        let c = if *kind == Trig::Sin && n.is_negative() { c.neg() } else { c.clone() };
+        let one = Poly::constant(Rational::one());
+        let (mut last, mut next) = match kind {
+            Trig::Cos => (one, x.clone()),
+            _ => (Poly::constant(Rational::zero()), one),
+        };
+        for _ in 0..size {
+            (last, next) = (next.clone(), twice.mul(&next).sub(&last));
+        }
+        let sum = if *kind == Trig::Cos { &mut of_cosines } else { &mut of_sines };
+        *sum = sum.add(&last.scale(&c));
+    }
+    let cosine = Expr::Trig(Trig::Cos, Box::new(angle.clone()));
+    let sine = Expr::Trig(Trig::Sin, Box::new(angle.clone()));
+    let at = |function: &Expr, roots: Vec<Root>| {
+        both(roots.into_iter().map(|root| {
+            let mut found = undone(function, &root.value, v, depth + 1)?;
+            if let Zeros::At(families) = &mut found {
+                families.iter_mut().for_each(|family| family.exact &= root.exact);
+            }
+            Some(found)
+        }))
+    };
+    let common = of_cosines.gcd(&of_sines);
+    let mut found = vec![at(&cosine, roots_of(&common))];
+    let (p, q) = (of_cosines.divmod(&common).0, of_sines.divmod(&common).0);
+    if p.is_zero() {
+        found.push(undone(&sine, &int(0), v, depth + 1));
+    } else if p.degree() <= 1 && q.degree() == 0 && !q.is_zero() {
+        let line = add(vec![from_poly(&p, &cosine).ok()?, mul(vec![Expr::Num(q.lead()), sine]).ok()?]).ok()?;
+        found.push(sine_and_cosine(&line, v, depth));
+    } else if !q.is_zero() {
+        // With t = tan(w/2), cos w = (1 − t²)/(1 + t²) and sin w = 2t/(1 + t²).
+        let number = |c: i64| Rational::from_i64(c);
+        let (above, below) =
+            (Poly::new(vec![number(1), number(0), number(-1)]), Poly::new(vec![number(1), number(0), number(1)]));
+        let size = p.degree().max(q.degree() + 1);
+        let homogeneous = |p: &Poly, size: usize| {
+            p.coefficients().iter().enumerate().fold(Poly::constant(Rational::zero()), |sum, (i, c)| {
+                sum.add(&above.pow(i).mul(&below.pow(size - i)).scale(c))
+            })
+        };
+        let whole = homogeneous(&p, size).add(&homogeneous(&q, size - 1).mul(&twice));
+        if whole.degree() < 2 * size {
+            found.push(undone(&cosine, &int(-1), v, depth + 1));
+        }
+        let halved = Expr::Trig(Trig::Tan, Box::new(mul(vec![half(), angle]).ok()?));
+        found.push(at(&halved, roots_of(&whole)));
+    }
+    match both(found)? {
+        Zeros::At(found) => Some(Zeros::At(merged(found))),
+        other => Some(other),
+    }
+}
+
+/// Without the roots that a family already has: 2πn when πn is there.
+fn without_repeats(roots: Vec<Root>) -> Vec<Root> {
+    let whole = |x: f64| (x - x.round()).abs() < 1e-9 * x.abs().max(1.0);
+    let inside = |one: &Root, other: &Root| {
+        let Some(period) = other.period.as_ref().map(real::estimate) else { return false };
+        whole((real::estimate(&one.value) - real::estimate(&other.value)) / period)
+            && one.period.as_ref().is_none_or(|p| whole(real::estimate(p) / period))
+    };
+    let mut kept: Vec<Root> = Vec::new();
+    for root in roots {
+        if !kept.iter().any(|other| inside(&root, other)) {
+            kept.retain(|other| !inside(other, &root));
+            kept.push(root);
+        }
+    }
+    kept
 }
 
 /// Writes 4ˣ as (2ˣ)² and sin 2x as 2 sin x cos x when 2ˣ or sin x also appear.
@@ -651,10 +839,282 @@ pub enum Condition {
 }
 
 impl Condition {
-    fn value(&self) -> &Expr {
+    pub fn value(&self) -> &Expr {
         let (Condition::NotZero(f) | Condition::NotNegative(f) | Condition::Positive(f)) = self;
         f
     }
+}
+
+pub enum Tried {
+    Holds,
+    Fails,
+    /// Only for these values of a letter, or of letters together.
+    Within(Vec<(Expr, Vec<Interval>)>),
+}
+
+fn has_inverse(value: &Expr) -> bool {
+    matches!(value, Expr::Arc(..)) || value.children().into_iter().any(has_inverse)
+}
+
+/// What has to keep its sign for the functions around it to act the same.
+fn guarded(value: &Expr, found: &mut Vec<Expr>) {
+    match value {
+        Expr::Abs(inside) | Expr::Ln(inside) | Expr::Log(_, inside) => found.push((**inside).clone()),
+        // A sign also changes across a division by zero.
+        Expr::Pow(base, exponent) if exponent.as_num().is_none_or(|q| !q.is_integer() || q.is_negative()) => {
+            found.push((**base).clone());
+        }
+        _ => {}
+    }
+    for child in value.children() {
+        guarded(child, found);
+    }
+}
+
+fn has_letters_above(value: &Expr) -> bool {
+    matches!(value, Expr::Pow(_, e) if e.has_unknowns()) || value.children().into_iter().any(has_letters_above)
+}
+
+/// √(a² + 4eᵇ) − a is positive for any letters.
+fn root_outweighs(value: &Expr) -> bool {
+    let Expr::Add(items) = value else { return false };
+    let is_root = |item: &&Expr| match expr::split_coefficient(item) {
+        (q, Expr::Pow(_, e)) => !q.is_negative() && e.as_num().is_some_and(|e| *e == Rational::fraction(1, 2)),
+        _ => false,
+    };
+    let Some(root) = items.iter().find(is_root) else { return false };
+    let squared = |value: Expr| pow(value, int(2)).and_then(|value| expand(&value));
+    let apart =
+        sub(value.clone(), root.clone()).and_then(squared).and_then(|rest| expand(&sub(squared(root.clone())?, rest)?));
+    apart.is_ok_and(|apart| expr::known_positive(&apart))
+}
+
+/// Where a letter lies among some curves: each end by its number, and whether
+/// the end is part of it.
+#[derive(Clone, Copy, PartialEq)]
+enum Between {
+    Curves(Option<(usize, bool)>, Option<(usize, bool)>),
+    Nowhere,
+    /// The root has no value.
+    Unknown,
+}
+
+const SAMPLES: usize = 120;
+
+/// Values for some letters, spread out, of both signs and from hundredths to hundreds.
+fn samples(names: &[char]) -> Vec<Vec<(char, Expr)>> {
+    // One step for the size and one for the sign of each letter, none a multiple of another.
+    const STEPS: [f64; 12] = [
+        0.754_877_666,
+        0.569_840_291,
+        0.414_213_562,
+        0.732_050_808,
+        0.236_067_977,
+        0.645_751_311,
+        0.316_624_790,
+        0.605_551_275,
+        0.123_105_626,
+        0.358_898_944,
+        0.795_831_523,
+        0.385_164_807,
+    ];
+    let value = |i: usize, j: usize| {
+        let turn = |k: usize| (i as f64 * STEPS[(2 * j + k) % STEPS.len()]).fract();
+        let size = 10f64.powf(4.0 * turn(0) - 2.0);
+        let value = (size * 64.0).ceil() as i64 * if turn(1) < 0.5 { -1 } else { 1 };
+        Expr::Num(Rational::fraction(value, 64))
+    };
+    (1..=SAMPLES).map(|i| names.iter().enumerate().map(|(j, name)| (*name, value(i, j))).collect()).collect()
+}
+
+/// A value with its letters given; `None` where it has none.
+fn placed(value: &Expr, at: &[(char, Expr)]) -> Option<f64> {
+    let value = at.iter().try_fold(value.clone(), |value, (name, number)| substitute(&value, *name, number)).ok()?;
+    Some(real::estimate(&value)).filter(|x| !x.is_nan())
+}
+
+/// `None` when it is too close to zero to tell.
+pub fn holds_at(condition: &Condition, at: &[(char, Expr)]) -> Option<bool> {
+    let Some(value) = placed(condition.value(), at) else { return Some(false) };
+    if near_zero(value) == 0.0 {
+        return None;
+    }
+    Some(matches!(condition, Condition::NotZero(_)) || value > 0.0)
+}
+
+fn has_radical(value: &Expr) -> bool {
+    matches!(value, Expr::Pow(_, e) if e.as_num().is_some_and(|q| !q.is_integer()))
+        || value.children().into_iter().any(has_radical)
+}
+
+/// Without the rounding left by a sum that cancels.
+fn near_zero(x: f64) -> f64 {
+    if x.abs() < 1e-13 { 0.0 } else { x }
+}
+
+fn solves(f: &Expr, v: char, x: f64) -> Option<bool> {
+    vanishes_at(f, &|term| Some(Real::of_expr(term, v)?.at(x)))
+}
+
+/// Whether the terms cancel out to rounding; `None` if one has no value.
+fn vanishes_at(f: &Expr, at: &dyn Fn(&Expr) -> Option<f64>) -> Option<bool> {
+    let terms = match f {
+        Expr::Add(items) => &items[..],
+        other => std::slice::from_ref(other),
+    };
+    let (mut sum, mut size) = (0.0, 0.0);
+    for term in terms {
+        let value = at(term).filter(|value| value.is_finite())?;
+        sum += value;
+        size += value.abs();
+    }
+    Some(sum.abs() <= 1e-8 * size.max(1e-3))
+}
+
+/// The whole line without a point.
+pub fn all_but(value: &Expr) -> Vec<Interval> {
+    let half = |low: Option<Expr>, high: Option<Expr>| Interval { low, high, low_closed: false, high_closed: false };
+    vec![half(None, Some(value.clone())), half(Some(value.clone()), None)]
+}
+
+/// Where a value made of letters is zero, as a letter equal to something.
+pub fn vanishing(value: &Expr) -> Vec<(char, Expr)> {
+    let factors = match factored(value).unwrap_or_else(|_| value.clone()) {
+        Expr::Mul(items) => items,
+        other => vec![other],
+    };
+    let alone = |factor: &Expr| {
+        unknowns(factor).into_iter().find_map(|name| match zeros(factor, name, 0)? {
+            Zeros::At(roots) if roots.iter().all(|root| root.exact && root.period.is_none()) => {
+                Some(roots.into_iter().map(|root| (name, root.value)).collect::<Vec<_>>())
+            }
+            _ => None,
+        })
+    };
+    factors.iter().filter_map(alone).flatten().collect()
+}
+
+/// Whether some of `others` gives the root too, tried with numbers for the letters.
+/// Roots that are only so at one value of a letter, as solutions there.
+pub fn add_lonely(specials: &mut Vec<Special>, kept: &[Root], lonely: Vec<((char, Expr), Root)>) {
+    let covered: Vec<_> = specials.iter().map(|one| one.at.clone()).collect();
+    for ((name, value), root) in lonely {
+        let at = vec![(name, value.clone())];
+        let there = |root: &Root| Some(Root { value: substitute(&root.value, name, &value).ok()?, ..root.clone() });
+        let Some(root) = there(&root) else { continue };
+        if covered.contains(&at) || among(&root, &kept.iter().filter_map(there).collect::<Vec<_>>()) {
+            continue;
+        }
+        let asks = (Vec::new(), Tried::Holds);
+        match specials.iter_mut().find(|one| one.at == at) {
+            Some(Special { solution: Solution { zeros: Zeros::At(own), .. }, demands, .. }) => {
+                if !among(&root, own) {
+                    own.push(root);
+                    demands.push(asks);
+                }
+            }
+            _ => specials.push(Special {
+                at,
+                known: true,
+                solution: Solution { zeros: Zeros::At(vec![root]), pieces: None, limits: Vec::new(), searched: false },
+                demands: vec![asks],
+                further: Vec::new(),
+            }),
+        }
+    }
+}
+
+fn vanishes_in_a_range(value: &Expr) -> bool {
+    let zero = |at: &Vec<(char, Expr)>| placed(value, at).is_some_and(|y| y.abs() < 1e-12);
+    has_bars_or_roots(value) && samples(&unknowns(value)).iter().take(40).filter(|at| zero(at)).count() > 3
+}
+
+fn has_bars_or_roots(value: &Expr) -> bool {
+    let mut parts = Vec::new();
+    guarded(value, &mut parts);
+    !parts.is_empty()
+}
+
+fn among(root: &Root, others: &[Root]) -> bool {
+    let mut names = unknowns(&root.value);
+    names.extend(others.iter().flat_map(|other| unknowns(&other.value)));
+    names.sort_unstable();
+    names.dedup();
+    let samples: &[f64] = if names.is_empty() { &[1.0] } else { &[1.0, -1.0, 0.1, -0.1, 7.0, -7.0] };
+    samples.iter().all(|scale| {
+        let at = |value: &Expr| {
+            let placed = names.iter().enumerate().try_fold(value.clone(), |value, (i, name)| {
+                let number = (scale * (1.37 + 0.83 * i as f64) * 64.0).round() as i64;
+                substitute(&value, *name, &Expr::Num(Rational::fraction(number, 64)))
+            });
+            placed.map_or(f64::NAN, |value| real::estimate(&value))
+        };
+        let x = at(&root.value);
+        x.is_nan()
+            || others.iter().any(|other| {
+                let apart = x - at(&other.value);
+                let turns = match (&root.period, &other.period) {
+                    (None, None) => 0.0,
+                    (_, Some(period)) => (apart / at(period)).round() * at(period),
+                    (Some(_), None) => return false,
+                };
+                (apart - turns).abs() < 1e-9 * x.abs().max(1.0)
+            })
+    })
+}
+
+/// Several letters that only appear together, as a + b or ab, and the value
+/// that the first of them takes to stand for all.
+fn joined(value: &Expr, names: &[char]) -> Option<(char, Expr, Expr)> {
+    let holds_all = |part: &Expr| names.iter().all(|name| part.has(*name));
+    let mut whole = value;
+    while let Some(part) = whole.children().into_iter().find(|part| holds_all(part)) {
+        whole = part;
+    }
+    let part = match whole {
+        Expr::Add(items) => add(items.iter().filter(|item| item.has_unknowns()).cloned().collect()).ok()?,
+        other => other.clone(),
+    };
+    let coefficient = match &part {
+        Expr::Add(items) => expr::split_coefficient(&items[0]).0,
+        other => expr::split_coefficient(other).0,
+    };
+    let part = expand(&div(part, Expr::Num(coefficient)).ok()?).ok()?;
+    names.iter().find_map(|name| {
+        let (slope, rest) = linear(&part, *name)?;
+        let alone = div(sub(Expr::Var(*name), rest).ok()?, slope).ok()?;
+        (unknowns(&with(value, *name, &alone)?) == [*name]).then(|| (*name, part.clone(), alone))
+    })
+}
+
+fn with(value: &Expr, name: char, alone: &Expr) -> Option<Expr> {
+    Some(simplified(&expand(&substitute(value, name, alone).ok()?).ok()?))
+}
+
+/// Where an inequality holds, and the letter, or the letters together, that it is about.
+pub fn holding(condition: &Condition) -> Option<(Expr, Vec<Interval>)> {
+    let relation = match condition {
+        Condition::NotNegative(_) => Relation::GreaterEqual,
+        Condition::Positive(_) => Relation::Greater,
+        Condition::NotZero(_) => return None,
+    };
+    let (name, about, value) = match unknowns(condition.value())[..] {
+        [] => return None,
+        [name] => (name, Expr::Var(name), condition.value().clone()),
+        // 1 − √(4a + 4b + 1) as 1 − √(4a + 1).
+        ref names => {
+            let (name, about, alone) = joined(condition.value(), names)?;
+            (name, about, with(condition.value(), name, &alone)?)
+        }
+    };
+    let node = syntax::parse(&print::text(&value)).ok()?;
+    let found = Equation { left: &node, right: None, v: name, degrees: false }.intervals(relation).ok()?;
+    found.period.is_none().then_some((about, found.pieces))
+}
+
+/// The values that two sets of intervals share.
+pub fn both_hold(first: &[Interval], second: &[Interval]) -> Vec<Interval> {
+    overlap(first, second)
 }
 
 pub fn conditions(node: &Node, degrees: bool, found: &mut Vec<Condition>) {
@@ -729,6 +1189,29 @@ pub fn conditions(node: &Node, degrees: bool, found: &mut Vec<Condition>) {
 }
 
 /// Whether a value satisfies a condition; `None` when it cannot be told.
+/// Whether a root with letters breaks a condition whatever they are worth, as
+/// the negative root of ln x + ln(x − a) does.
+fn never_holds(condition: &Condition, v: char, value: &Expr) -> bool {
+    let Condition::Positive(tested) = condition else { return false };
+    let Ok(at) = substitute(tested, v, value) else { return false };
+    let names = unknowns(&at);
+    if names.is_empty() {
+        return false;
+    }
+    [-23.0, -5.2, -1.7, -0.4, 0.0, 0.6, 2.1, 7.3, 31.0].iter().all(|sample| {
+        let mut there = at.clone();
+        for (i, name) in names.iter().enumerate() {
+            let number = Expr::Num(crate::answer::decimal_of(sample * (i as f64 * 0.77 + 1.0)));
+            there = match substitute(&there, *name, &number) {
+                Ok(there) => there,
+                Err(_) => return false,
+            };
+        }
+        let value = real::estimate(&there);
+        value.is_finite() && value <= 0.0
+    })
+}
+
 fn holds(condition: &Condition, v: char, value: &Expr) -> Option<bool> {
     let at = match substitute(condition.value(), v, value) {
         Ok(at) => at,
@@ -752,6 +1235,28 @@ pub struct Equation<'a> {
     pub right: Option<&'a Node>,
     pub v: char,
     pub degrees: bool,
+}
+
+/// Values of some letters that change the solutions: with a = 0, a·x = a holds
+/// for any x and not only for 1, and so does a·x = b with a = 0 and b = 0.
+pub struct Special {
+    pub at: Vec<(char, Expr)>,
+    /// Without it, only that the general solutions do not hold there.
+    pub known: bool,
+    pub solution: Solution,
+    /// For each root of that solution, what it asks of the letters that are left.
+    pub demands: Vec<(Vec<Condition>, Tried)>,
+    /// Values of those letters at which there is yet another solution.
+    pub further: Vec<(char, Expr)>,
+}
+
+/// a = −b and then b = 0 as a = 0 and b = 0.
+fn joined_values((name, value): &(char, Expr), rest: &[(char, Expr)]) -> Option<Vec<(char, Expr)>> {
+    let value = rest.iter().try_fold(value.clone(), |value, (other, known)| substitute(&value, *other, known)).ok()?;
+    let mut all = vec![(*name, value)];
+    all.extend(rest.iter().cloned());
+    all.sort_by_key(|(name, _)| *name);
+    Some(all)
 }
 
 pub struct Solution {
@@ -782,6 +1287,271 @@ impl Equation<'_> {
         found
     }
 
+    /// What a root with letters asks of them: that every expression of the
+    /// input exists there, and that what a root, bar, power or inverse function
+    /// is equal to lies among its values. √x = a needs a ≥ 0.
+    pub fn demands(&self, root: &Expr) -> Result<Vec<Condition>> {
+        let f = self.difference()?;
+        let terms = match f {
+            Expr::Add(items) => items,
+            other => vec![other],
+        };
+        let at = |value: &Expr| substitute(value, self.v, root);
+        let (mut found, mut radicands) = (Vec::new(), Vec::new());
+        for (i, term) in terms.iter().enumerate() {
+            let (inside, outside): (Vec<Expr>, Vec<Expr>) = match term {
+                Expr::Mul(items) => items.iter().cloned().partition(|item| item.has(self.v)),
+                other if other.has(self.v) => (vec![other.clone()], Vec::new()),
+                _ => continue,
+            };
+            let signed = |item: &Expr| match item {
+                Expr::Abs(_) => true,
+                Expr::Pow(_, e) => e.as_num().is_some_and(|q| q.denominator().is_even()),
+                _ => false,
+            };
+            // √x·(b − x) = c needs c/(b − x) ≥ 0.
+            let (function, outside): (_, Vec<Expr>) = match &inside[..] {
+                [function] => (function, outside),
+                several => {
+                    let mut with_sign = several.iter().filter(|item| signed(item));
+                    let (Some(function), None) = (with_sign.next(), with_sign.next()) else { continue };
+                    let others = several.iter().filter(|item| *item != function).cloned();
+                    (function, outside.into_iter().chain(others).collect())
+                }
+            };
+            let rest = terms.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, term)| term.clone()).collect();
+            let (rest, outside) = (neg(add(rest)?)?, mul(outside)?);
+            let Ok(value) = div(rest.clone(), outside.clone()) else { continue };
+            let Ok(mut value) = at(&value) else { continue };
+            if value.has_unknowns() {
+                value = simplified(&value);
+            }
+            // c|x| = d is d/c ≥ 0, and also d·c ≥ 0, which has a value when c is zero.
+            let gone = |(name, zero): &(char, Expr)| substitute(&value, *name, zero).is_err();
+            let may_vanish = outside.has(self.v) || vanishing(&outside).iter().any(gone);
+            if signed(function) && outside.has_unknowns() && may_vanish {
+                value = simplified(&at(&mul(vec![rest, outside])?)?);
+            }
+            let half_turn = || div(pi(), int(2));
+            match function {
+                Expr::Abs(_) => found.push(Condition::NotNegative(value)),
+                Expr::Arc(kind, _) => {
+                    let (low, high) = match kind {
+                        Arc::Cos => (int(0), pi()),
+                        _ => (neg(half_turn()?)?, half_turn()?),
+                    };
+                    let (above, below) = (sub(value.clone(), low)?, sub(high, value)?);
+                    let kept = if *kind == Arc::Tan { Condition::Positive } else { Condition::NotNegative };
+                    found.extend([kept(above), kept(below)]);
+                }
+                Expr::Pow(base, e) if base.has(self.v) && !e.has(self.v) => {
+                    let Some(q) = e.as_num().filter(|q| q.denominator().is_even()) else { continue };
+                    radicands.push(at(base)?);
+                    let kept = if q.is_negative() { Condition::Positive } else { Condition::NotNegative };
+                    found.push(kept(value));
+                }
+                Expr::Pow(base, _) if !base.has(self.v) && (expr::known_positive(base) || base.has_unknowns()) => {
+                    found.push(Condition::Positive(value));
+                }
+                _ => {}
+            }
+        }
+        for condition in self.conditions() {
+            let Ok(value) = at(condition.value()) else { continue };
+            found.push(match condition {
+                Condition::NotZero(_) => Condition::NotZero(value),
+                // A square root equal to something that exists has a radicand to match.
+                _ if radicands.contains(&value) => continue,
+                Condition::NotNegative(_) => Condition::NotNegative(value),
+                Condition::Positive(_) => Condition::Positive(value),
+            });
+        }
+        found.retain(|condition| condition.value().has_unknowns());
+        Ok(found)
+    }
+
+    /// Without roots, bars, logarithms or divisions every root that has a value is one.
+    fn is_plain(&self) -> bool {
+        let mut parts = Vec::new();
+        let Ok(f) = self.difference() else { return false };
+        guarded(&f, &mut parts);
+        parts.is_empty() && !has_inverse(&f) && !self.conditions().iter().any(|limit| limit.value().has_unknowns())
+    }
+
+    /// What a root needs of the letters, with both of the ways to find it.
+    pub fn asks(&self, root: &Root) -> Result<(Vec<Condition>, Tried)> {
+        let mut names = unknowns(&self.difference()?);
+        names.retain(|name| *name != self.v);
+        if names.is_empty() || root.period.is_some() {
+            return Ok((Vec::new(), Tried::Holds));
+        }
+        if self.is_plain() { Ok((Vec::new(), Tried::Holds)) } else { self.asks_of_any(root) }
+    }
+
+    /// The same for a value that does not come from solving this equation.
+    fn asks_of_any(&self, root: &Root) -> Result<(Vec<Condition>, Tried)> {
+        let names = unknowns(&self.difference()?).into_iter().filter(|name| *name != self.v).collect::<Vec<_>>();
+        let mut demands = self.demands(&root.value)?;
+        demands.retain(|condition| matches!(condition, Condition::NotZero(_)) || !root_outweighs(condition.value()));
+        if has_radical(&root.value) {
+            // √a already says that a is not negative.
+            let places: Vec<_> = samples(&names).into_iter().filter(|at| placed(&root.value, at).is_some()).collect();
+            let evident = |condition: &Condition| {
+                matches!(condition, Condition::NotNegative(_))
+                    && places.iter().all(|at| holds_at(condition, at) != Some(false))
+            };
+            demands.retain(|condition| places.len() < SAMPLES / 4 || !evident(condition));
+        }
+        let tried = self.tried(&root.value, &demands);
+        let read = |condition: &Condition| matches!(condition, Condition::NotZero(_)) || holding(condition).is_some();
+        if names.len() > 1 && (tried.is_err() || !demands.iter().all(read)) {
+            if let Some(ranges) = self.region(&root.value, &names) {
+                let tried = if ranges.is_empty() { Tried::Holds } else { Tried::Within(ranges) };
+                return Ok((Vec::new(), tried));
+            }
+        }
+        Ok((demands, tried?))
+    }
+
+    /// Tries a root with letters in the equation, at values of the letters. It
+    /// finds what `demands` cannot see, inside one function there is another:
+    /// a − 1 solves ||x| − 1| = a only up to a = 1.
+    ///
+    /// `NotSupported` when neither says where the root is one.
+    fn tried(&self, root: &Expr, demands: &[Condition]) -> Result<Tried> {
+        let f = self.difference()?;
+        let mut names = unknowns(&f);
+        names.retain(|name| *name != self.v);
+        match names[..] {
+            [] => return Ok(Tried::Holds),
+            [name] => {
+                if let Some(found) = self.tried_along(&f, root, name, &Expr::Var(name)) {
+                    return Ok(found);
+                }
+            }
+            _ => {
+                let together = joined(root, &names).and_then(|(name, about, alone)| {
+                    let (f, root) = (with(&f, name, &alone)?, with(root, name, &alone)?);
+                    let mut left = unknowns(&f);
+                    left.retain(|other| *other != self.v);
+                    if left != [name] { None } else { self.tried_along(&f, &root, name, &about) }
+                });
+                if let Some(found) = together {
+                    return Ok(found);
+                }
+            }
+        }
+        let (mut defined, mut agreed, mut wrong) = (0, 0, 0);
+        // Next to e¹⁰⁰ the rest of a sum is lost.
+        let powers = has_letters_above(root);
+        for at in samples(&names) {
+            if powers && at.iter().any(|(_, number)| real::estimate(number).abs() > 10.0) {
+                continue;
+            }
+            let Some(x) = placed(root, &at) else { continue };
+            defined += 1;
+            let Some(expected) = demands.iter().map(|condition| holds_at(condition, &at)).collect::<Option<Vec<_>>>()
+            else {
+                continue;
+            };
+            let expected = expected.iter().all(|holds| *holds);
+            let f = at.iter().try_fold(f.clone(), |f, (name, number)| substitute(&f, *name, number)).ok();
+            let exact = at.iter().try_fold(root.clone(), |root, (name, number)| substitute(&root, *name, number)).ok();
+            let works = f.is_some_and(|f| match exact.filter(|root| root.as_num().is_some()) {
+                Some(root) if !has_inverse(&f) => substitute(&f, self.v, &root)
+                    .is_ok_and(|rest| rest.is_zero() || eval::vanishes(&rest) == Some(true)),
+                _ => [x, near_zero(x)].iter().any(|x| solves(&f, self.v, *x) == Some(true)),
+            });
+            match works {
+                works if works != expected => wrong += 1,
+                true => agreed += 1,
+                false => {}
+            }
+        }
+        match (agreed, wrong) {
+            _ if defined < SAMPLES / 4 => Ok(Tried::Holds),
+            (0, 0) => Ok(Tried::Fails),
+            (_, 0) => Ok(Tried::Holds),
+            _ => Err(EvaluationError::NotSupported),
+        }
+    }
+
+    fn tried_along(&self, f: &Expr, root: &Expr, name: char, about: &Expr) -> Option<Tried> {
+        // arcsin(sin a) = a stops where nothing changes sign; `demands` covers it.
+        if has_inverse(f) {
+            return None;
+        }
+        let turning = self.turning(f, root)?;
+        let mut cuts: Vec<Expr> = Vec::new();
+        for value in turning.iter().filter(|value| value.has(name)) {
+            for cut in zeros(value, name, 0)?.points() {
+                let place = real::estimate(&cut.value);
+                if cut.period.is_some() {
+                    return None;
+                }
+                if !place.is_nan() && cuts.iter().all(|other| (real::estimate(other) - place).abs() > 1e-12) {
+                    cuts.push(cut.value);
+                }
+            }
+        }
+        cuts.sort_by(|a, b| real::estimate(a).total_cmp(&real::estimate(b)));
+        let x = Real::of_expr(root, name)?;
+        // `None` where the root itself has no value.
+        let works = |a: f64| -> Option<bool> {
+            let x = near_zero(x.at(a));
+            let at = |term: &Expr| Real::of_letters(term, (self.v, Some(name))).map(|term| term.at_point(x, a));
+            if x.is_nan() { None } else { Some(vanishes_at(f, &at) == Some(true)) }
+        };
+        let mut pieces: Vec<Interval> = Vec::new();
+        let mut fails = false;
+        let mut open = false;
+        for i in 0..=cuts.len() {
+            let (low, high) = (i.checked_sub(1).map(|i| &cuts[i]), cuts.get(i));
+            let inside = |share: f64| match (low.map(real::estimate), high.map(real::estimate)) {
+                (Some(low), Some(high)) => low + share * (high - low),
+                (Some(low), None) => low + 5.0 * share,
+                (None, Some(high)) => high - 5.0 * share,
+                (None, None) => 10.0 * share - 5.0,
+            };
+            // √x + √b = |x| has x = 0 only for b = 0.
+            if let Some(low) = low {
+                let alone = !open && works(real::estimate(low)) == Some(true) && works(inside(0.327)) != Some(true);
+                if alone && pieces.last().is_none_or(|last| last.high.as_ref() != Some(low)) {
+                    let end = Some(low.clone());
+                    pieces.push(Interval { low: end.clone(), high: end, low_closed: true, high_closed: true });
+                }
+            }
+            let found = works(inside(0.327));
+            if [0.041, 0.558, 0.773, 0.962].iter().any(|share| works(inside(*share)) != found) {
+                return None;
+            }
+            fails |= found == Some(false);
+            if found != Some(true) {
+                open = false;
+                continue;
+            }
+            let closed = |end: Option<&Expr>| end.is_some_and(|end| works(real::estimate(end)) == Some(true));
+            match pieces.last_mut() {
+                Some(last) if open && closed(low) => {
+                    last.high = high.cloned();
+                    last.high_closed = closed(high);
+                }
+                _ => pieces.push(Interval {
+                    low: low.cloned(),
+                    high: high.cloned(),
+                    low_closed: closed(low),
+                    high_closed: closed(high),
+                }),
+            }
+            open = true;
+        }
+        Some(match (fails, pieces.is_empty()) {
+            (false, _) => Tried::Holds,
+            (true, true) => Tried::Fails,
+            (true, false) => Tried::Within(vec![(about.clone(), pieces)]),
+        })
+    }
+
     pub fn curve(&self) -> Option<Real> {
         let left = Real::of_node(self.left, self.v, self.degrees)?;
         Some(match self.right {
@@ -793,20 +1563,393 @@ impl Equation<'_> {
         })
     }
 
+    /// The solutions with letters, and the values of these that have others.
+    /// Where a root is one, as a range of a letter whose ends are written with
+    /// the others: √x + √(x + a) = b needs b > 0 and −b² ≤ a ≤ b².
+    fn region(&self, root: &Expr, names: &[char]) -> Option<Vec<(Expr, Vec<Interval>)>> {
+        let f = self.difference().ok()?;
+        if has_inverse(&f) {
+            return None;
+        }
+        let turning = self.turning(&f, root)?;
+        let size = |ranges: &Vec<(Expr, Vec<Interval>)>| -> usize {
+            let end = |end: &Option<Expr>| end.as_ref().map_or(0, |end| 2 + crate::algebra::cost(end));
+            ranges.iter().flat_map(|(_, pieces)| pieces).map(|piece| 1 + end(&piece.low) + end(&piece.high)).sum()
+        };
+        names.iter().filter_map(|name| self.region_of(&f, root, *name, names, &turning)).min_by_key(size)
+    }
+
+    /// Only where one of these changes sign can the root start or stop being one.
+    fn turning(&self, f: &Expr, root: &Expr) -> Option<Vec<Expr>> {
+        let mut turning = Vec::new();
+        guarded(f, &mut turning);
+        for value in &mut turning {
+            *value = substitute(value, self.v, root).ok()?;
+        }
+        guarded(root, &mut turning);
+        Some(turning)
+    }
+
+    /// Whether the root is one for a number `a` in the place of `name`, with
+    /// `rest` for the other letters. `None` where the root has no value.
+    fn works(&self, f: &Expr, root: &Expr, name: char, a: f64, rest: &[(char, Expr)]) -> Option<bool> {
+        let given = |value: &Expr| rest.iter().try_fold(value.clone(), |v, (name, known)| substitute(&v, *name, known));
+        let (f, root) = (given(f).ok()?, given(root).ok()?);
+        let x = near_zero(Real::of_expr(&root, name)?.at(a));
+        let at = |term: &Expr| Real::of_letters(term, (self.v, Some(name))).map(|term| term.at_point(x, a));
+        if x.is_nan() { None } else { Some(vanishes_at(&f, &at) == Some(true)) }
+    }
+
+    fn region_of(
+        &self,
+        f: &Expr,
+        root: &Expr,
+        name: char,
+        names: &[char],
+        turning: &[Expr],
+    ) -> Option<Vec<(Expr, Vec<Interval>)>> {
+        let others: Vec<char> = names.iter().copied().filter(|other| *other != name).collect();
+        let places = samples(&others);
+        let same = |a: &Expr, b: &Expr| {
+            let close = |at: &Vec<(char, Expr)>| match (placed(a, at), placed(b, at)) {
+                (Some(a), Some(b)) => (a - b).abs() < 1e-9 * a.abs().max(1.0),
+                (None, None) => true,
+                _ => false,
+            };
+            places.iter().take(24).all(close)
+        };
+        let mut curves: Vec<Expr> = Vec::new();
+        for value in turning.iter().filter(|value| value.has(name)) {
+            for point in zeros(value, name, 0)?.points() {
+                if point.period.is_some() || !point.exact || curves.len() > 6 {
+                    return None;
+                }
+                if !curves.iter().any(|other| same(other, &point.value)) {
+                    curves.push(simplified(&point.value));
+                }
+            }
+        }
+
+        // Which of the curves the letter lies between, for values of the others.
+        let between = |rest: &[(char, Expr)]| -> Option<Between> {
+            let mut order: Vec<(f64, usize)> =
+                curves.iter().enumerate().filter_map(|(i, curve)| Some((placed(curve, rest)?, i))).collect();
+            order.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let works = |a: f64| self.works(f, root, name, a, rest);
+            let mut inside = Vec::new();
+            for i in 0..=order.len() {
+                let (low, high) = (i.checked_sub(1).map(|i| order[i].0), order.get(i).map(|end| end.0));
+                let at = |share: f64| match (low, high) {
+                    (Some(low), Some(high)) => low + share * (high - low),
+                    (Some(low), None) => low + 5.0 * share,
+                    (None, Some(high)) => high - 5.0 * share,
+                    (None, None) => 10.0 * share - 5.0,
+                };
+                let found = works(at(0.327));
+                if [0.041, 0.773].iter().any(|share| works(at(*share)) != found) {
+                    return None;
+                }
+                inside.push(found);
+            }
+            let ends: Vec<Option<bool>> = order.iter().map(|(a, _)| works(*a)).collect();
+            let Some(first) = inside.iter().position(|found| *found == Some(true)) else {
+                let never = inside.iter().chain(&ends).all(|found| *found != Some(true));
+                return never.then_some(if inside.contains(&Some(false)) {
+                    Between::Nowhere
+                } else {
+                    Between::Unknown
+                });
+            };
+            let last = inside.iter().rposition(|found| *found == Some(true))?;
+            if inside[first..=last].contains(&Some(false)) || ends[first..last].contains(&Some(false)) {
+                return None;
+            }
+            // Where the root has no value nothing needs saying.
+            let fails = |all: &[Option<bool>], points: &[Option<bool>]| {
+                all.contains(&Some(false)) || points.contains(&Some(false))
+            };
+            let low =
+                fails(&inside[..first], &ends[..first]).then(|| (order[first - 1].1, ends[first - 1] == Some(true)));
+            let high = fails(&inside[last + 1..], &ends[last..]).then(|| (order[last].1, ends[last] == Some(true)));
+            Some(Between::Curves(low, high))
+        };
+
+        let everywhere = || vec![Interval { low: None, high: None, low_closed: false, high_closed: false }];
+        let (found, mut outside, rest) = match others[..] {
+            [other] => {
+                let mut cuts: Vec<Expr> = Vec::new();
+                let mut values: Vec<Expr> = turning.iter().filter(|value| !value.has(name)).cloned().collect();
+                for (i, curve) in curves.iter().enumerate() {
+                    values.extend(curves[..i].iter().filter_map(|before| sub(curve.clone(), before.clone()).ok()));
+                }
+                for value in values.iter().filter(|value| value.has(other)) {
+                    for point in zeros(value, other, 0).map(Zeros::points).unwrap_or_default() {
+                        let place = real::estimate(&point.value);
+                        if point.period.is_some() {
+                            return None;
+                        }
+                        if !place.is_nan() && cuts.iter().all(|cut| (real::estimate(cut) - place).abs() > 1e-12) {
+                            cuts.push(point.value);
+                        }
+                    }
+                }
+                cuts.sort_by(|a, b| real::estimate(a).total_cmp(&real::estimate(b)));
+                let mut cells = Vec::new();
+                for i in 0..=cuts.len() {
+                    let low = i.checked_sub(1).map(|i| real::estimate(&cuts[i]));
+                    let high = cuts.get(i).map(real::estimate);
+                    let mut cell = None;
+                    for share in [0.327, 0.041, 0.773] {
+                        let place = match (low, high) {
+                            (Some(low), Some(high)) => low + share * (high - low),
+                            (Some(low), None) => low + 5.0 * share,
+                            (None, Some(high)) => high - 5.0 * share,
+                            (None, None) => 10.0 * share - 5.0,
+                        };
+                        let number = Expr::Num(Rational::fraction((place * 4096.0).round() as i64, 4096));
+                        let here = between(&[(other, number)])?;
+                        if cell.get_or_insert(here) != &here {
+                            return None;
+                        }
+                    }
+                    cells.push(cell?);
+                }
+                let mut found = None;
+                for cell in &cells {
+                    if matches!(cell, Between::Curves(..)) && found.get_or_insert(*cell) != cell {
+                        return None;
+                    }
+                }
+                let Some(Between::Curves(low, high)) = found else { return None };
+                let end = |end: Option<(usize, bool)>, at: &Expr| {
+                    end.map(|(i, _)| placed(&curves[i], &[(other, at.clone())]).unwrap_or(f64::NAN))
+                };
+                // At a cut, tried in the middle of what the curves leave there.
+                let holds = |cut: &Expr| {
+                    let a = match (end(low, cut), end(high, cut)) {
+                        (Some(low), Some(high)) => (low + high) / 2.0,
+                        (Some(low), None) => low + 1.37,
+                        (None, Some(high)) => high - 1.37,
+                        (None, None) => 1.37,
+                    };
+                    self.works(f, root, name, a, &[(other, cut.clone())])
+                };
+                let first = cells.iter().position(|cell| matches!(cell, Between::Curves(..)))?;
+                let last = cells.iter().rposition(|cell| matches!(cell, Between::Curves(..)))?;
+                if cells[first..=last].contains(&Between::Nowhere) {
+                    return None;
+                }
+                let mut pieces = Vec::new();
+                let mut low = cells[..first].contains(&Between::Nowhere).then(|| cuts[first - 1].clone());
+                for cut in &cuts[first..last] {
+                    if holds(cut) == Some(false) {
+                        let (low, high) = (low.replace(cut.clone()), Some(cut.clone()));
+                        pieces.push(Interval { low_closed: false, high_closed: false, low, high });
+                    }
+                }
+                let high = cells[last + 1..].contains(&Between::Nowhere).then(|| cuts[last].clone());
+                pieces.push(Interval { low_closed: false, high_closed: false, low, high });
+                let closed = |end: &Option<Expr>| end.as_ref().is_some_and(|end| holds(end) == Some(true));
+                pieces[0].low_closed = pieces[0].low.is_some() && first > 0 && closed(&pieces[0].low);
+                let count = pieces.len();
+                pieces[count - 1].high_closed = closed(&pieces[count - 1].high);
+                (found?, pieces, Some(other))
+            }
+            _ => (between(&places[0])?, everywhere(), None),
+        };
+        let Between::Curves(low, high) = found else { return None };
+        let end = |end: Option<(usize, bool)>| end.map(|(i, _)| curves[i].clone());
+        let range = Interval {
+            low: end(low),
+            high: end(high),
+            low_closed: low.is_some_and(|end| end.1),
+            high_closed: high.is_some_and(|end| end.1),
+        };
+        let places = samples(names);
+        let agrees = |outside: &[Interval]| {
+            let mut held = 0;
+            let right = places.iter().all(|at| {
+                let rest: Vec<_> = at.iter().filter(|(other, _)| *other != name).cloned().collect();
+                let Some((_, own)) = at.iter().find(|one| one.0 == name) else { return true };
+                let a = real::estimate(own);
+                let Some(works) = self.works(f, root, name, a, &rest) else { return true };
+                held += usize::from(works);
+                let within = |piece: &Interval, a: f64| {
+                    let end = |end: &Option<Expr>, other: f64| {
+                        end.as_ref().map_or(other, |end| placed(end, &rest).unwrap_or(f64::NAN))
+                    };
+                    let (low, high) = (end(&piece.low, f64::NEG_INFINITY), end(&piece.high, f64::INFINITY));
+                    (a > low || piece.low_closed && a == low) && (a < high || piece.high_closed && a == high)
+                };
+                let beyond = rest.first().map_or(0.0, |(_, value)| real::estimate(value));
+                works == (within(&range, a) && outside.iter().any(|piece| within(piece, beyond)))
+            });
+            right && held > 0
+        };
+        // −b ≤ a ≤ b already says that b is not negative.
+        if agrees(&everywhere())
+            && outside.iter().all(|piece| {
+                [(&piece.low, piece.low_closed), (&piece.high, piece.high_closed)]
+                    .iter()
+                    .all(|(end, closed)| *closed || end.is_none())
+            })
+        {
+            outside = everywhere();
+        } else if !agrees(&outside) {
+            return None;
+        }
+        let mut ranges = Vec::new();
+        if let (Some(other), false) = (rest, outside == everywhere()) {
+            ranges.push((Expr::Var(other), outside));
+        }
+        if range.low.is_some() || range.high.is_some() {
+            ranges.push((Expr::Var(name), vec![range]));
+        }
+        Some(ranges)
+    }
+
+    pub fn solve_with_letters(&self) -> Result<(Solution, Vec<Special>)> {
+        let (solution, supposed) = supposing(|| self.solve());
+        let solution = solution.or_else(|error| self.shifted().filter(|found| !found.searched).ok_or(error))?;
+        // |a| − a vanishes along a whole range of a, which no single value tells.
+        if solution.pieces.is_none() && supposed.iter().any(vanishes_in_a_range) {
+            return Err(EvaluationError::NotSupported);
+        }
+        let mut found: Vec<Special> = Vec::new();
+        if let (Zeros::At(roots), false) = (&solution.zeros, solution.searched || solution.pieces.is_some()) {
+            for (name, value) in supposed.iter().flat_map(vanishing) {
+                for one in self.special(roots, name, value).unwrap_or_default() {
+                    if found.len() < MAX_SPECIAL && !found.iter().any(|other| other.at == one.at) {
+                        found.push(one);
+                    }
+                }
+            }
+        }
+        Ok((solution, found))
+    }
+
+    /// |x + b| = x + b through |t| = t, with x = t − b.
+    fn shifted(&self) -> Option<Solution> {
+        let mut names = unknowns(&self.difference().ok()?);
+        names.retain(|name| *name != self.v);
+        let [name] = names[..] else { return None };
+        ["-", "+"].iter().find_map(|sign| {
+            let place = syntax::parse(&format!("{}{sign}{name}", self.v)).ok()?;
+            let (left, right) = (self.left.with_letter(self.v, &place), self.right?.with_letter(self.v, &place));
+            let there = Equation { left: &left, right: Some(&right), v: self.v, degrees: self.degrees };
+            let f = there.difference().ok()?;
+            // What was divided by would be forgotten in f.
+            if f.has(name) || there.conditions().iter().any(|limit| matches!(limit, Condition::NotZero(_))) {
+                return None;
+            }
+            let alone = syntax::parse(&print::text(&f)).ok()?;
+            let mut solution = Equation { left: &alone, right: None, v: self.v, degrees: self.degrees }.solve().ok()?;
+            let by = if *sign == "-" { neg(Expr::Var(name)).ok()? } else { Expr::Var(name) };
+            let moved = |value: &Expr| add(vec![value.clone(), by.clone()]).ok();
+            if !solution.limits.is_empty() || solution.pieces.as_ref().is_some_and(|all| all.period.is_some()) {
+                return None;
+            }
+            if let Zeros::At(roots) = &mut solution.zeros {
+                for root in roots {
+                    root.value = moved(&root.value)?;
+                }
+            }
+            for piece in solution.pieces.iter_mut().flat_map(|all| &mut all.pieces) {
+                for end in [&mut piece.low, &mut piece.high] {
+                    if let Some(value) = end {
+                        *end = Some(moved(value)?);
+                    }
+                }
+            }
+            Some(solution)
+        })
+    }
+
+    fn special(&self, roots: &[Root], name: char, value: Expr) -> Option<Vec<Special>> {
+        let node = syntax::parse(&print::text(&value)).ok()?;
+        let (left, right) = (self.left.with_letter(name, &node), self.right.map(|side| side.with_letter(name, &node)));
+        let mut sides = (left, right);
+        // |x − (−b) − b| is |x|: a letter that is gone may be any number.
+        let there = Equation { left: &sides.0, right: sides.1.as_ref(), v: self.v, degrees: self.degrees };
+        let rest = unknowns(&there.difference().ok()?);
+        let one = syntax::parse("1").ok()?;
+        for other in self.left.variables().into_iter().chain(self.right.iter().flat_map(|side| side.variables())) {
+            if other != self.v && !rest.contains(&other) {
+                sides = (sides.0.with_letter(other, &one), sides.1.map(|side| side.with_letter(other, &one)));
+            }
+        }
+        let there = Equation { left: &sides.0, right: sides.1.as_ref(), v: self.v, degrees: self.degrees };
+        let found = there.solve_with_letters().ok().or_else(|| Some((there.shifted()?, Vec::new())));
+        let Some((solution, further)) = found.filter(|(solution, _)| !solution.searched) else {
+            let solution = Solution { zeros: Zeros::At(Vec::new()), pieces: None, limits: Vec::new(), searched: false };
+            let at = vec![(name, value)];
+            return Some(vec![Special { at, known: false, solution, demands: Vec::new(), further: Vec::new() }]);
+        };
+        let general: Vec<Root> = roots
+            .iter()
+            .filter_map(|root| Some(Root { value: substitute(&root.value, name, &value).ok()?, ..root.clone() }))
+            .collect();
+        let new = match &solution.zeros {
+            Zeros::At(own) if solution.pieces.is_none() => own.iter().any(|root| !among(root, &general)),
+            _ => true,
+        };
+        let alone =
+            further.iter().filter_map(|one| if let [at] = &one.at[..] { Some(at.clone()) } else { None }).collect();
+        let mut found = Vec::new();
+        for mut one in further {
+            one.at = joined_values(&(name, value.clone()), &one.at)?;
+            found.push(one);
+        }
+        if !new {
+            return Some(found);
+        }
+        let demands = match &solution.zeros {
+            Zeros::At(own) => own.iter().map(|root| there.asks(root)).collect::<Result<_>>().ok()?,
+            _ => Vec::new(),
+        };
+        found.insert(0, Special { at: vec![(name, value)], known: true, solution, demands, further: alone });
+        Some(found)
+    }
+
+    /// A product with other letters equal to zero, factor by factor as it was
+    /// written: (x − a)(x − b) = 0.
+    fn by_factors(&self, f: &Expr) -> Option<Zeros> {
+        let apart = match self.right {
+            Some(right) => lower(right, self.degrees).ok()?.is_zero(),
+            None => true,
+        };
+        if !apart || unknowns(f).len() < 2 {
+            return None;
+        }
+        let mut factors = Vec::new();
+        let mut pending = vec![self.left.ungrouped()];
+        while let Some(node) = pending.pop() {
+            match node {
+                Node::Multiply(a, b, _) => pending.extend([b.ungrouped(), a.ungrouped()]),
+                Node::Negate(a) => pending.push(a.ungrouped()),
+                other => factors.push(lower(other, self.degrees).ok()?),
+            }
+        }
+        let (with, without): (Vec<Expr>, Vec<Expr>) = factors.into_iter().partition(|factor| factor.has(self.v));
+        if with.len() < 2 {
+            return None;
+        }
+        without.iter().for_each(suppose);
+        both(with.iter().map(|factor| zeros(factor, self.v, 0)))
+    }
+
     pub fn solve(&self) -> Result<Solution> {
         let f = self.difference()?;
         let limits = self.conditions();
-        if let Some(found) = zeros(&f, self.v, 0) {
+        if let Some(found) = self.by_factors(&f).or_else(|| zeros(&f, self.v, 0)) {
             let mut solution = Solution { zeros: found, pieces: None, limits: Vec::new(), searched: false };
             match &solution.zeros {
                 Zeros::At(roots) => {
                     let mut kept = Vec::new();
                     for root in roots {
-                        if self.accepts(&f, &limits, root)? {
-                            kept.push(root.clone());
-                        }
+                        kept.extend(self.accepted(&f, &limits, root)?);
                     }
-                    solution.zeros = Zeros::At(sorted(kept));
+                    solution.zeros = Zeros::At(sorted(without_repeats(kept)));
                 }
                 Zeros::Everywhere if limits.is_empty() => {}
                 Zeros::Everywhere => match self.intervals(Relation::Equal) {
@@ -854,6 +1997,29 @@ impl Equation<'_> {
         })
     }
 
+    /// The root if it fits, or the part of its family that does: of πn/2, the
+    /// even ones when the odd ones are poles.
+    fn accepted(&self, f: &Expr, limits: &[Condition], root: &Root) -> Result<Vec<Root>> {
+        let whole = self.accepts(f, limits, root);
+        let (Err(error), Some(period)) = (&whole, &root.period) else {
+            return Ok(if whole? { vec![root.clone()] } else { Vec::new() });
+        };
+        for count in 2..=6 {
+            let step = mul(vec![int(count), period.clone()])?;
+            let families = (0..count).map(|k| {
+                let value = add(vec![root.value.clone(), mul(vec![int(k), period.clone()])?])?;
+                Ok(Root { value, period: Some(step.clone()), exact: root.exact })
+            });
+            let families = families.collect::<Result<Vec<_>>>()?;
+            let fits: Result<Vec<bool>> = families.iter().map(|family| self.accepts(f, limits, family)).collect();
+            if let Ok(fits) = fits {
+                let kept = families.into_iter().zip(fits).filter(|(_, fits)| *fits).map(|(family, _)| family);
+                return Ok(merged(kept.collect()));
+            }
+        }
+        Err(error.clone())
+    }
+
     /// Tries a root, or several of a family, in the equation as written.
     fn accepts(&self, f: &Expr, limits: &[Condition], root: &Root) -> Result<bool> {
         let members: Vec<Expr> = match &root.period {
@@ -864,7 +2030,9 @@ impl Equation<'_> {
         };
         let mut votes = Vec::new();
         for member in &members {
-            let allowed = limits.iter().all(|limit| holds(limit, self.v, member) != Some(false));
+            let allowed = limits
+                .iter()
+                .all(|limit| holds(limit, self.v, member) != Some(false) && !never_holds(limit, self.v, member));
             votes.push(allowed && self.fits(f, root, member));
         }
         if votes.iter().all(|vote| *vote) {
@@ -1245,36 +2413,27 @@ fn sampled_roots(curve: &Real, known: &dyn Fn(f64, f64) -> Option<Expr>) -> Vec<
     for i in 1..STEPS {
         let next = (place(i), curve.at(place(i)));
         if last.1.is_finite() && next.1.is_finite() && (last.1 < 0.0) != (next.1 < 0.0) {
-            let (mut low, mut high) = (last.0, next.0);
-            for _ in 0..80 {
-                let middle = (low + high) / 2.0;
-                if (curve.at(middle) < 0.0) == (last.1 < 0.0) { low = middle } else { high = middle }
-            }
             // At a pole the values grow instead of vanishing.
-            let size = curve.at(low).abs().max(curve.at(high).abs());
-            if size <= last.1.abs().max(next.1.abs()) && size.is_finite() {
-                let root = (low + high) / 2.0;
-                if let Some(value) = known(root, 2e-5) {
-                    found.push(exact(value));
-                    (before, last) = (last, next);
-                    continue;
-                }
-                let text = format!("{:.12}", if root.abs() < 1e-12 { 0.0 } else { root });
-                let (whole, fraction) = text.trim_start_matches('-').split_once('.').expect("decimals");
-                let q = Rational::parse_decimal(whole, fraction);
-                let value = Expr::Num(if text.starts_with('-') { q.neg() } else { q });
-                found.push(Root { value, period: None, exact: false });
-            }
+            found.extend(crossed(curve, known, last.0, next.0, last.1.abs().max(next.1.abs())));
         }
-        let dips = before.1.abs() >= last.1.abs() && last.1.abs() <= next.1.abs();
+        // Where the values overflow every sample would look like a dip.
+        let dips = before.1.is_finite()
+            && next.1.is_finite()
+            && before.1.abs() >= last.1.abs()
+            && last.1.abs() <= next.1.abs();
         if dips && (before.1 < 0.0) == (last.1 < 0.0) && (last.1 < 0.0) == (next.1 < 0.0) {
+            let side = if last.1 < 0.0 { -1.0 } else { 1.0 };
             let (mut low, mut high) = (before.0, next.0);
             for _ in 0..60 {
                 let (a, b) = (low + (high - low) / 3.0, high - (high - low) / 3.0);
-                if curve.at(a).abs() < curve.at(b).abs() { high = b } else { low = a }
+                if side * curve.at(a) < side * curve.at(b) { high = b } else { low = a }
             }
             let bottom = (low + high) / 2.0;
-            if curve.at(bottom).abs() <= 1e-9 * (1.0 + next.1.abs()) {
+            if side * curve.at(bottom) < 0.0 && curve.at(bottom).abs() > 1e-13 * (1.0 + next.1.abs()) {
+                // Two roots closer to each other than the samples are.
+                found.extend(crossed(curve, known, before.0, bottom, before.1.abs()));
+                found.extend(crossed(curve, known, bottom, next.0, next.1.abs()));
+            } else if curve.at(bottom).abs() <= 1e-9 * (1.0 + next.1.abs()) {
                 // The flatter the curve, the less the bottom tells where it is.
                 let value = known(bottom, 2e-5).or_else(|| known(bottom, 2e-3));
                 found.extend(value.map(exact).filter(|root| !found.contains(root)));
@@ -1285,14 +2444,53 @@ fn sampled_roots(curve: &Real, known: &dyn Fn(f64, f64) -> Option<Expr>) -> Vec<
     found
 }
 
+/// The root between two points of different sign, if the curve comes down to it.
+fn crossed(
+    curve: &Real,
+    known: &dyn Fn(f64, f64) -> Option<Expr>,
+    mut low: f64,
+    mut high: f64,
+    reach: f64,
+) -> Option<Root> {
+    let negative = curve.at(low) < 0.0;
+    for _ in 0..80 {
+        let middle = (low + high) / 2.0;
+        if (curve.at(middle) < 0.0) == negative { low = middle } else { high = middle }
+    }
+    let size = curve.at(low).abs().max(curve.at(high).abs());
+    if !(size <= reach && size.is_finite()) {
+        return None;
+    }
+    let root = (low + high) / 2.0;
+    if let Some(value) = known(root, 2e-5) {
+        return Some(exact(value));
+    }
+    let text = format!("{:.12}", if root.abs() < 1e-12 { 0.0 } else { root });
+    let (whole, fraction) = text.trim_start_matches('-').split_once('.').expect("decimals");
+    let q = Rational::parse_decimal(whole, fraction);
+    let value = Expr::Num(if text.starts_with('-') { q.neg() } else { q });
+    Some(Root { value, period: None, exact: false })
+}
+
 /// The unknowns of a system and every combination of values that solves it.
 pub struct Assignments {
     pub names: Vec<char>,
     pub found: Vec<Vec<(char, Expr)>>,
     pub everywhere: bool,
+    /// What the free letters cannot be for these to be all.
+    pub special: Vec<(char, Expr)>,
+    pub cases: Vec<Case>,
 }
 
-pub fn system(equations: &[Node], degrees: bool) -> Result<Assignments> {
+/// The other solutions of a system for some values of its free letters.
+pub struct Case {
+    pub at: Vec<(char, Expr)>,
+    pub equations: Vec<Node>,
+    pub found: Vec<(char, Expr)>,
+}
+
+/// For the letters in `main`, or else the ones most usual as unknowns.
+fn system(equations: &[Node], degrees: bool, main: Option<&[char]>) -> Result<Assignments> {
     let mut functions = Vec::new();
     let mut limits = Vec::new();
     let mut names: Vec<char> = Vec::new();
@@ -1309,15 +2507,25 @@ pub fn system(equations: &[Node], degrees: bool) -> Result<Assignments> {
             }
         }
     }
-    let order = |name: &char| "xyztnkuvabcp".find(*name);
-    names.sort_by_key(order);
+    names.sort_by_key(|name| crate::syntax::preference(*name));
     if names.len() > 6 {
         return Err(EvaluationError::ResourceLimit);
     }
     // With more letters than equations the last ones stay as parameters.
-    let solved: Vec<char> = names.iter().copied().take(functions.len().max(1)).collect();
+    let solved: Vec<char> = match main {
+        Some(main) => names.iter().copied().filter(|name| main.contains(name)).collect(),
+        None => names.iter().copied().take(functions.len().max(1)).collect(),
+    };
     let mut found = Vec::new();
-    eliminate(functions.clone(), &solved, Vec::new(), &mut found, 0)?;
+    let (tried, supposed) = supposing(|| eliminate(functions.clone(), &solved, Vec::new(), &mut found, 0));
+    // c = 2; x + a = 3: an equation may have none of the letters chosen.
+    if solved.len() < names.len() && (tried.is_err() || found.is_empty() && !supposed.is_empty()) {
+        found.clear();
+        eliminate(functions.clone(), &names, Vec::new(), &mut found, 0)?;
+    } else {
+        tried?;
+        supposed.iter().for_each(suppose);
+    }
     found.retain(|assignment: &Vec<(char, Expr)>| {
         let settle = |f: &Expr| assignment.iter().try_fold(f.clone(), |f, (name, value)| substitute(&f, *name, value));
         // The decimals of a root leave a small rest of their own.
@@ -1343,7 +2551,7 @@ pub fn system(equations: &[Node], degrees: bool) -> Result<Assignments> {
         functions.iter().all(zero) && limits.iter().all(allowed)
     });
     for assignment in &mut found {
-        assignment.sort_by_key(|(name, _)| order(name));
+        assignment.sort_by_key(|(name, _)| crate::syntax::preference(*name));
         for (_, value) in assignment.iter_mut() {
             if value.has_unknowns() {
                 *value = simplified(value);
@@ -1356,8 +2564,178 @@ pub fn system(equations: &[Node], degrees: bool) -> Result<Assignments> {
             distinct.push(assignment);
         }
     }
+    let covered = |i: usize| {
+        let others: Vec<_> = distinct.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, one)| one.clone()).collect();
+        // Of two that are the same, the first one stays.
+        among_assignments(&distinct[i], &others)
+            && !distinct[i + 1..].iter().any(|later| among_assignments(later, &distinct[i..=i]))
+            || distinct[..i].iter().any(|earlier| among_assignments(&distinct[i], std::slice::from_ref(earlier)))
+    };
+    let covered: Vec<bool> = (0..distinct.len()).map(covered).collect();
+    let mut covered = covered.into_iter();
+    distinct.retain(|_| !covered.next().expect("one for each"));
     let everywhere = distinct.iter().any(Vec::is_empty);
-    Ok(Assignments { names, found: distinct, everywhere })
+    Ok(Assignments { names, found: distinct, everywhere, special: Vec::new(), cases: Vec::new() })
+}
+
+/// `system`, and the values of the free letters for which it has other solutions.
+pub fn system_with_letters(equations: &[Node], degrees: bool) -> Result<Assignments> {
+    system_for(equations, degrees, None)
+}
+
+fn system_for(equations: &[Node], degrees: bool, main: Option<&[char]>) -> Result<Assignments> {
+    let (solved, supposed) = supposing(|| system(equations, degrees, main));
+    let mut solved = solved?;
+    let mut main: Vec<char> = match main {
+        Some(main) => main.to_vec(),
+        None => solved.found.iter().flatten().map(|(name, _)| *name).collect(),
+    };
+    if main.is_empty() {
+        main = solved.names.iter().copied().take(equations.len()).collect();
+    }
+    let settled = |name: char| main.contains(&name);
+    let (mut special, mut cases): (Vec<(char, Expr)>, Vec<Case>) = (Vec::new(), Vec::new());
+    for (name, value) in supposed.iter().filter(|f| !unknowns(f).into_iter().any(settled)).flat_map(vanishing) {
+        if special.contains(&(name, value.clone())) {
+            continue;
+        }
+        let general: Vec<Vec<(char, Expr)>> = solved
+            .found
+            .iter()
+            .filter_map(|one| {
+                one.iter().map(|(other, root)| Some((*other, substitute(root, name, &value).ok()?))).collect()
+            })
+            .collect();
+        // 1/(a − 1) already says that a is not 1.
+        let defined = general.len() == solved.found.len() && !general.iter().flatten().any(|(_, root)| undefined(root));
+        if cases.len() >= MAX_SPECIAL {
+            if defined {
+                special.push((name, value));
+            }
+            continue;
+        }
+        let Ok(node) = syntax::parse(&print::text(&value)) else { continue };
+        let there: Vec<Node> = equations.iter().map(|equation| equation.with_letter(name, &node)).collect();
+        // Letters that are gone may be any number.
+        let there: Vec<Node> = there.iter().map(without_idle_letters).collect();
+        let Ok(own) = system_for(&there, degrees, Some(&main)) else {
+            if defined {
+                special.push((name, value));
+            }
+            continue;
+        };
+        let mut new = own.found.is_empty();
+        let nested = own.cases.into_iter().map(|case| (case.at, case.found));
+        for (at, found) in own.found.into_iter().map(|one| (Vec::new(), one)).chain(nested) {
+            if among_assignments(&found, &general) {
+                continue;
+            }
+            new |= at.is_empty();
+            let (found, more): (Vec<_>, Vec<_>) = found.into_iter().partition(|(name, _)| main.contains(name));
+            let at = at.into_iter().chain(more).collect::<Vec<_>>();
+            let Some(at) = joined_values(&(name, value.clone()), &at) else { continue };
+            if !cases.iter().any(|case| case.at == at && case.found == found) {
+                let place = |equation: &Node| {
+                    at.iter().try_fold(equation.clone(), |equation, (name, value)| {
+                        let value = syntax::parse(&print::text(value)).ok()?;
+                        Some(equation.with_letter(*name, &value))
+                    })
+                };
+                let Some(there) = equations.iter().map(place).collect::<Option<Vec<_>>>() else { continue };
+                cases.push(Case { at, equations: there.iter().map(without_idle_letters).collect(), found });
+            }
+        }
+        if defined && new {
+            special.push((name, value));
+        }
+    }
+    solved.special = special;
+    solved.cases = cases;
+    Ok(solved)
+}
+
+/// Sides that cancel to nothing hold letters that no longer matter.
+fn without_idle_letters(equation: &Node) -> Node {
+    let Node::Compare(left, _, right) = equation.ungrouped() else { return equation.clone() };
+    let all = Equation { left, right: Some(right), v: '\0', degrees: false };
+    let (Ok(rest), Ok(one)) = (all.difference(), syntax::parse("1")) else { return equation.clone() };
+    let used = unknowns(&rest);
+    equation
+        .variables()
+        .into_iter()
+        .filter(|name| !used.contains(name))
+        .fold(equation.clone(), |equation, name| equation.with_letter(name, &one))
+}
+
+/// Whether what `one` says is always part of what some of `others` say,
+/// tried with numbers for the free letters.
+fn among_assignments(one: &[(char, Expr)], others: &[Vec<(char, Expr)>]) -> bool {
+    let within =
+        |value: &Expr| one.iter().try_fold(value.clone(), |value, (name, known)| substitute(&value, *name, known)).ok();
+    // What each of the others says a letter is, against what `one` says.
+    let pairs: Vec<Option<Vec<(Expr, Expr)>>> = others
+        .iter()
+        .map(|other| other.iter().map(|(name, value)| Some((within(&Expr::Var(*name))?, within(value)?))).collect())
+        .collect();
+    let mut names: Vec<char> = one.iter().flat_map(|(_, value)| unknowns(value)).collect();
+    names.extend(pairs.iter().flatten().flatten().flat_map(|(a, b)| [unknowns(a), unknowns(b)].concat()));
+    names.sort_unstable();
+    names.dedup();
+    samples(&names).iter().filter(|at| one.iter().all(|(_, value)| placed(value, at).is_some())).take(12).all(|at| {
+        pairs.iter().flatten().any(|pairs| {
+            pairs.iter().all(|(a, b)| match (placed(a, at), placed(b, at)) {
+                (Some(a), Some(b)) => (a - b).abs() < 1e-9 * a.abs().max(1.0),
+                _ => false,
+            })
+        })
+    })
+}
+
+/// What the values that solve a system ask of its free letters.
+pub fn system_asks(equations: &[Node], found: &[(char, Expr)], degrees: bool) -> Result<Vec<(Vec<Condition>, Tried)>> {
+    let sides = |equation: &'_ Node| match equation.ungrouped() {
+        Node::Compare(left, _, right) => Some((left.clone(), right.clone())),
+        _ => None,
+    };
+    let plain = |equation: &Node| {
+        sides(equation)
+            .is_none_or(|(left, right)| Equation { left: &left, right: Some(&right), v: '\0', degrees }.is_plain())
+    };
+    // The values that solve polynomials do so wherever they exist.
+    if equations.iter().all(plain) {
+        return Ok(Vec::new());
+    }
+    let mut all = Vec::new();
+    for equation in equations {
+        let names = equation.variables();
+        let Some((v, value)) = found.iter().find(|(name, _)| names.contains(name)) else { continue };
+        let mut equation = equation.clone();
+        for (name, value) in found.iter().filter(|(name, _)| name != v) {
+            let Ok(node) = syntax::parse(&print::text(value)) else { return Err(EvaluationError::NotSupported) };
+            equation = equation.with_letter(*name, &node);
+        }
+        let Some((left, right)) = sides(&equation) else { continue };
+        all.push(Equation { left: &left, right: Some(&right), v: *v, degrees }.asks_of_any(&exact(value.clone()))?);
+    }
+    Ok(all)
+}
+
+pub fn undefined(value: &Expr) -> bool {
+    !value.has_unknowns() && real::estimate(value).is_nan()
+}
+
+/// Every combination of values that makes these expressions zero.
+pub fn assignments(equations: Vec<Expr>, names: &[char]) -> Result<Vec<Vec<(char, Expr)>>> {
+    let mut found = Vec::new();
+    eliminate(equations, names, Vec::new(), &mut found, 0)?;
+    let mut distinct: Vec<Vec<(char, Expr)>> = Vec::new();
+    for mut assignment in found {
+        assignment.sort_by_key(|(name, _)| *name);
+        if !distinct.contains(&assignment) {
+            distinct.push(assignment);
+        }
+    }
+    Ok(distinct)
 }
 
 fn parts_beyond(value: &Expr, digits: usize) -> bool {
@@ -1387,6 +2765,10 @@ fn eliminate(
             }
             return Ok(());
         }
+        if depth > 0 && !names.iter().any(|name| equation.has(*name)) {
+            suppose(&equation);
+            return Ok(());
+        }
         left.push(equation);
     }
     if left.is_empty() {
@@ -1411,7 +2793,8 @@ fn eliminate(
         return Err(EvaluationError::NotSupported);
     }
     for (_, index, name) in pairs {
-        let Some(Zeros::At(roots)) = zeros(&left[index], name, 0) else { continue };
+        let (roots, supposed) = supposing(|| zeros(&left[index], name, 0));
+        let Some(Zeros::At(roots)) = roots else { continue };
         if roots.iter().any(|root| root.period.is_some()) {
             continue;
         }
@@ -1430,6 +2813,18 @@ fn eliminate(
             known.push((name, root.value.clone()));
             let names: Vec<char> = names.iter().copied().filter(|other| *other != name).collect();
             eliminate(rest, &names, known, &mut branch, depth + 1)
+        });
+        // x·y = 0 is not only x = 0: what was taken as not zero may be so too.
+        let tried = tried.and_then(|()| {
+            supposed.into_iter().try_for_each(|factor| {
+                if !names.iter().any(|name| factor.has(*name)) {
+                    suppose(&factor);
+                    return Ok(());
+                }
+                let mut all = left.clone();
+                all.insert(0, factor);
+                eliminate(all, names, known.clone(), &mut branch, depth + 1)
+            })
         });
         if tried.is_ok() {
             // Values found later replace the letters in the earlier ones.

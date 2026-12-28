@@ -3,6 +3,8 @@
 //! the core stays free of binding concerns and can also target WASM.
 
 use axioma_core as core;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 uniffi::setup_scaffolding!();
 
@@ -45,6 +47,12 @@ pub enum Notice {
     AllReals,
     Holds,
     Fails,
+    Circle,
+    Ellipse,
+    Parabola,
+    Hyperbola,
+    Point,
+    Lines,
 }
 
 #[derive(Debug, uniffi::Enum)]
@@ -77,6 +85,7 @@ pub enum SyntaxIssue {
     RepeatedLogBase,
     ArgumentCount,
     MissingDifferential,
+    MatrixRows,
 }
 
 /// Kotlin names the generated exception `EngineException`; `detail`, the
@@ -132,6 +141,7 @@ impl From<core::SyntaxIssue> for SyntaxIssue {
             core::SyntaxIssue::RepeatedLogBase => Self::RepeatedLogBase,
             core::SyntaxIssue::ArgumentCount => Self::ArgumentCount,
             core::SyntaxIssue::MissingDifferential => Self::MissingDifferential,
+            core::SyntaxIssue::MatrixRows => Self::MatrixRows,
         }
     }
 }
@@ -173,6 +183,12 @@ impl From<core::Notice> for Notice {
             core::Notice::AllReals => Self::AllReals,
             core::Notice::Holds => Self::Holds,
             core::Notice::Fails => Self::Fails,
+            core::Notice::Circle => Self::Circle,
+            core::Notice::Ellipse => Self::Ellipse,
+            core::Notice::Parabola => Self::Parabola,
+            core::Notice::Hyperbola => Self::Hyperbola,
+            core::Notice::Point => Self::Point,
+            core::Notice::Lines => Self::Lines,
         }
     }
 }
@@ -189,6 +205,17 @@ pub fn draft(source: String) -> Option<String> {
     core::draft(&source).ok()
 }
 
+fn options(angle: AngleUnit, format: ResultFormat, digits: u32) -> core::Options {
+    core::Options {
+        angle: angle.into(),
+        format: match format {
+            ResultFormat::Exact => core::ResultFormat::Exact,
+            ResultFormat::Numerical => core::ResultFormat::Numerical,
+        },
+        digits: digits as usize,
+    }
+}
+
 #[uniffi::export]
 pub fn calculate(
     source: String,
@@ -196,15 +223,7 @@ pub fn calculate(
     format: ResultFormat,
     digits: u32,
 ) -> Result<Calculation, EngineError> {
-    let options = core::Options {
-        angle: angle.into(),
-        format: match format {
-            ResultFormat::Exact => core::ResultFormat::Exact,
-            ResultFormat::Numerical => core::ResultFormat::Numerical,
-        },
-        digits: digits as usize,
-    };
-    let c = core::calculate(&source, options)?;
+    let c = core::calculate(&source, options(angle, format, digits))?;
     Ok(Calculation {
         exact: c.exact,
         precise: c.precise,
@@ -215,6 +234,148 @@ pub fn calculate(
         exact_display: c.exact_display,
         notice: c.notice.into(),
     })
+}
+
+#[derive(uniffi::Enum)]
+pub enum Rule {
+    Given,
+    Result,
+    NextDerivative,
+    Linearity,
+    PowerRule,
+    KnownDerivative,
+    ProductRule,
+    QuotientRule,
+    ChainRule,
+    LogarithmicDerivative,
+    KnownIntegral,
+    ChangeOfVariable,
+    ByParts,
+    PartialFractions,
+    Antiderivative,
+    Barrow,
+    Simplify,
+    DirectSubstitution,
+    Indeterminate,
+    LHopital,
+    ValuesAtPoint,
+    Terms,
+    StandardForm,
+    Isolate,
+    InverseFunction,
+    Coefficients,
+    Discriminant,
+    QuadraticFormula,
+    ZeroProduct,
+    CriticalPoints,
+    NotAllowed,
+    CompleteSquare,
+    AugmentedMatrix,
+    RowOperations,
+    Cofactors,
+    CharacteristicPolynomial,
+    Division,
+    Prime,
+    RationalRoot,
+    Mean,
+    Deviations,
+    Sums,
+    NormalEquations,
+    Linearise,
+    Centre,
+    DirectIntegration,
+    LinearEquation,
+    IntegratingFactor,
+    Separate,
+    ConstantSolutions,
+    Bernoulli,
+    ExactEquation,
+    Homogeneous,
+    Substitution,
+    CharacteristicEquation,
+    HomogeneousSolution,
+    ParticularSolution,
+    GeneralSolution,
+    InitialConditions,
+}
+
+impl From<core::Rule> for Rule {
+    fn from(rule: core::Rule) -> Self {
+        match rule {
+            core::Rule::Given => Self::Given,
+            core::Rule::Result => Self::Result,
+            core::Rule::NextDerivative => Self::NextDerivative,
+            core::Rule::Linearity => Self::Linearity,
+            core::Rule::PowerRule => Self::PowerRule,
+            core::Rule::KnownDerivative => Self::KnownDerivative,
+            core::Rule::ProductRule => Self::ProductRule,
+            core::Rule::QuotientRule => Self::QuotientRule,
+            core::Rule::ChainRule => Self::ChainRule,
+            core::Rule::LogarithmicDerivative => Self::LogarithmicDerivative,
+            core::Rule::KnownIntegral => Self::KnownIntegral,
+            core::Rule::ChangeOfVariable => Self::ChangeOfVariable,
+            core::Rule::ByParts => Self::ByParts,
+            core::Rule::PartialFractions => Self::PartialFractions,
+            core::Rule::Antiderivative => Self::Antiderivative,
+            core::Rule::Barrow => Self::Barrow,
+            core::Rule::Simplify => Self::Simplify,
+            core::Rule::DirectSubstitution => Self::DirectSubstitution,
+            core::Rule::Indeterminate => Self::Indeterminate,
+            core::Rule::LHopital => Self::LHopital,
+            core::Rule::ValuesAtPoint => Self::ValuesAtPoint,
+            core::Rule::Terms => Self::Terms,
+            core::Rule::StandardForm => Self::StandardForm,
+            core::Rule::Isolate => Self::Isolate,
+            core::Rule::InverseFunction => Self::InverseFunction,
+            core::Rule::Coefficients => Self::Coefficients,
+            core::Rule::Discriminant => Self::Discriminant,
+            core::Rule::QuadraticFormula => Self::QuadraticFormula,
+            core::Rule::ZeroProduct => Self::ZeroProduct,
+            core::Rule::CriticalPoints => Self::CriticalPoints,
+            core::Rule::NotAllowed => Self::NotAllowed,
+            core::Rule::CompleteSquare => Self::CompleteSquare,
+            core::Rule::AugmentedMatrix => Self::AugmentedMatrix,
+            core::Rule::RowOperations => Self::RowOperations,
+            core::Rule::Cofactors => Self::Cofactors,
+            core::Rule::CharacteristicPolynomial => Self::CharacteristicPolynomial,
+            core::Rule::Division => Self::Division,
+            core::Rule::Prime => Self::Prime,
+            core::Rule::RationalRoot => Self::RationalRoot,
+            core::Rule::Mean => Self::Mean,
+            core::Rule::Deviations => Self::Deviations,
+            core::Rule::Sums => Self::Sums,
+            core::Rule::NormalEquations => Self::NormalEquations,
+            core::Rule::Linearise => Self::Linearise,
+            core::Rule::Centre => Self::Centre,
+            core::Rule::DirectIntegration => Self::DirectIntegration,
+            core::Rule::LinearEquation => Self::LinearEquation,
+            core::Rule::IntegratingFactor => Self::IntegratingFactor,
+            core::Rule::Separate => Self::Separate,
+            core::Rule::ConstantSolutions => Self::ConstantSolutions,
+            core::Rule::Bernoulli => Self::Bernoulli,
+            core::Rule::ExactEquation => Self::ExactEquation,
+            core::Rule::Homogeneous => Self::Homogeneous,
+            core::Rule::Substitution => Self::Substitution,
+            core::Rule::CharacteristicEquation => Self::CharacteristicEquation,
+            core::Rule::HomogeneousSolution => Self::HomogeneousSolution,
+            core::Rule::ParticularSolution => Self::ParticularSolution,
+            core::Rule::GeneralSolution => Self::GeneralSolution,
+            core::Rule::InitialConditions => Self::InitialConditions,
+        }
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct Step {
+    pub rule: Rule,
+    pub latex: String,
+}
+
+/// How the result is reached, one line after another.
+#[uniffi::export]
+pub fn steps(source: String, angle: AngleUnit, format: ResultFormat, digits: u32) -> Result<Vec<Step>, EngineError> {
+    let steps = core::steps(&source, options(angle, format, digits))?;
+    Ok(steps.into_iter().map(|step| Step { rule: step.rule.into(), latex: step.latex }).collect())
 }
 
 #[derive(uniffi::Record)]
@@ -233,6 +394,7 @@ pub enum MarkKind {
     Minimum,
     Maximum,
     Intercept,
+    Isolated,
 }
 
 #[derive(uniffi::Record)]
@@ -242,21 +404,55 @@ pub struct Mark {
     pub y: f64,
 }
 
+/// Which cells of a grid over the window are inside, one byte each, from the top.
+#[derive(uniffi::Record)]
+pub struct Region {
+    pub columns: u32,
+    pub rows: u32,
+    pub cells: Vec<u8>,
+}
+
 #[derive(uniffi::Record)]
 pub struct Trace {
     pub branches: Vec<Vec<f64>>,
+    pub dashed: Vec<Vec<f64>>,
     pub asymptotes: Vec<f64>,
     pub marks: Vec<Mark>,
+    pub region: Option<Region>,
+}
+
+#[derive(uniffi::Record)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
 }
 
 #[derive(uniffi::Object)]
 pub struct Curve(core::Curve);
 
+impl From<Viewport> for core::Viewport {
+    fn from(view: Viewport) -> Self {
+        let Viewport { left, right, bottom, top, width, height } = view;
+        Self { left, right, bottom, top, width, height }
+    }
+}
+
 #[uniffi::export]
 impl Curve {
+    /// The letters other than x and y take their value from `values`, or 1.
     #[uniffi::constructor]
-    pub fn new(source: String, angle: AngleUnit) -> Result<Self, EngineError> {
-        Ok(Self(core::Curve::new(&source, angle.into())?))
+    pub fn new(source: String, angle: AngleUnit, values: HashMap<String, f64>) -> Result<Self, EngineError> {
+        let values: Vec<_> = values.iter().filter_map(|(name, value)| Some((name.chars().next()?, *value))).collect();
+        Ok(Self(core::Curve::new(&source, angle.into(), &values)?))
+    }
+
+    pub fn latex(&self) -> String {
+        self.0.latex().to_owned()
+    }
+
+    /// Whether every x has at most one y.
+    pub fn is_function(&self) -> bool {
+        self.0.is_function()
     }
 
     pub fn at(&self, x: f64) -> f64 {
@@ -264,24 +460,46 @@ impl Curve {
     }
 
     pub fn trace(&self, view: Viewport) -> Trace {
-        let Viewport { left, right, bottom, top, width, height } = view;
-        let trace = self.0.trace(core::Viewport { left, right, bottom, top, width, height });
+        let trace = self.0.trace(view.into());
         let mark = |mark: core::Mark| Mark {
             kind: match mark.kind {
                 core::MarkKind::Zero => MarkKind::Zero,
                 core::MarkKind::Minimum => MarkKind::Minimum,
                 core::MarkKind::Maximum => MarkKind::Maximum,
                 core::MarkKind::Intercept => MarkKind::Intercept,
+                core::MarkKind::Isolated => MarkKind::Isolated,
             },
             x: mark.x,
             y: mark.y,
         };
         Trace {
             branches: trace.branches,
+            dashed: trace.dashed,
             asymptotes: trace.asymptotes,
             marks: trace.marks.into_iter().map(mark).collect(),
+            region: trace.region.map(|region| Region {
+                columns: region.columns as u32,
+                rows: region.rows as u32,
+                cells: region.cells,
+            }),
         }
     }
+
+    pub fn crossings(&self, other: Arc<Curve>, view: Viewport) -> Vec<Point> {
+        core::crossings(&self.0, &other.0, view.into()).into_iter().map(|(x, y)| Point { x, y }).collect()
+    }
+}
+
+/// The curves to draw for an input, each as LaTeX.
+#[uniffi::export]
+pub fn curve_parts(source: String, angle: AngleUnit) -> Result<Vec<String>, EngineError> {
+    Ok(core::parts(&source, angle.into())?)
+}
+
+/// The letters that need a value before the input can be drawn.
+#[uniffi::export]
+pub fn letters_with_values(source: String) -> Result<Vec<String>, EngineError> {
+    Ok(core::letters_with_values(&source)?)
 }
 
 #[uniffi::export]

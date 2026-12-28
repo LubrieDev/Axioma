@@ -33,6 +33,7 @@ pub enum SyntaxIssue {
     RepeatedLogBase,
     ArgumentCount,
     MissingDifferential,
+    MatrixRows,
 }
 
 /// Diagnostics stay distinct: a syntax error, an unsupported operation or an
@@ -91,6 +92,7 @@ fn describe(issue: SyntaxIssue, token: &str) -> String {
         RootIndex => "Write the index after a semicolon: root(x;n)",
         LogBase => "Write the base after a semicolon: log(x;b)",
         MissingDifferential => "Close the integral with its differential, such as dx",
+        MatrixRows => "Every row of a matrix needs the same number of entries",
         ArgumentCount => return format!("Wrong number of arguments: {token}"),
         RepeatedLogBase => "Specify the logarithm base only once",
         UnsupportedCommand => return format!("Unsupported command: {token}"),

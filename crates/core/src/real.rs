@@ -13,6 +13,8 @@ use std::f64::consts::{E, PI};
 pub enum Real {
     Constant(f64),
     Unknown,
+    /// The second letter of a relation in the plane, y.
+    Other,
     Sum(Vec<Real>),
     Product(Vec<Real>),
     Quotient(Box<Real>, Box<Real>),
@@ -41,7 +43,7 @@ fn apply(function: Function, x: f64) -> f64 {
         Function::Cot => inverse(x.tan()),
         Function::Sec => inverse(x.cos()),
         Function::Csc => inverse(x.sin()),
-        Function::Ln if x < 0.0 => f64::NAN,
+        Function::Ln if x <= 0.0 => f64::NAN,
         Function::Ln => x.ln(),
         Function::Exp => x.exp(),
         Function::Sqrt => x.sqrt(),
@@ -65,19 +67,37 @@ fn apply(function: Function, x: f64) -> f64 {
     }
 }
 
+/// The letter on the horizontal axis and, in relations, the one on the vertical.
+pub type Letters = (char, Option<char>);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    X,
+    Y,
+}
+
 impl Real {
     pub fn at(&self, x: f64) -> f64 {
+        self.at_point(x, f64::NAN)
+    }
+
+    pub fn at_point(&self, x: f64, y: f64) -> f64 {
         match self {
             Real::Constant(value) => *value,
             Real::Unknown => x,
-            Real::Sum(items) => items.iter().map(|item| item.at(x)).sum(),
-            Real::Product(items) => items.iter().map(|item| item.at(x)).product(),
+            Real::Other => y,
+            Real::Sum(items) => items.iter().map(|item| item.at_point(x, y)).sum(),
+            Real::Product(items) => items.iter().map(|item| item.at_point(x, y)).product(),
             Real::Quotient(a, b) => {
-                let (a, b) = (a.at(x), b.at(x));
-                if a == 0.0 && b == 0.0 { f64::NAN } else { a / b }
+                let (a, b) = (a.at_point(x, y), b.at_point(x, y));
+                // An infinity here would turn 1/(1/x) into a zero where there is no value.
+                if b == 0.0 { f64::NAN } else { a / b }
             }
             Real::RationalPower(base, exponent, odd_top, odd_bottom) => {
-                let base = base.at(x);
+                let base = base.at_point(x, y);
+                if base == 0.0 && *exponent < 0.0 {
+                    return f64::NAN;
+                }
                 if base >= 0.0 {
                     return base.powf(*exponent);
                 }
@@ -88,13 +108,13 @@ impl Real {
                 if *odd_top { -size } else { size }
             }
             Real::Power(a, b) => {
-                let (a, b) = (a.at(x), b.at(x));
-                if a == 0.0 && b == 0.0 { f64::NAN } else { a.powf(b) }
+                let (a, b) = (a.at_point(x, y), b.at_point(x, y));
+                if a == 0.0 && b <= 0.0 { f64::NAN } else { a.powf(b) }
             }
-            Real::Function(function, argument) => apply(*function, argument.at(x)),
+            Real::Function(function, argument) => apply(*function, argument.at_point(x, y)),
             Real::Log(base, argument) => {
-                let (base, argument) = (base.at(x), argument.at(x));
-                if base <= 0.0 || base == 1.0 || argument < 0.0 { f64::NAN } else { argument.ln() / base.ln() }
+                let (base, argument) = (base.at_point(x, y), argument.at_point(x, y));
+                if base <= 0.0 || base == 1.0 || argument <= 0.0 { f64::NAN } else { argument.ln() / base.ln() }
             }
         }
     }
@@ -105,14 +125,20 @@ impl Real {
 
     /// Reads input as written, so that x/x keeps its hole at zero.
     pub fn of_node(node: &Node, unknown: char, degrees: bool) -> Option<Real> {
-        let go = |node: &Node| Real::of_node(node, unknown, degrees);
+        Real::of_relation(node, (unknown, None), degrees)
+    }
+
+    /// The same with a second letter, for relations in the plane.
+    pub fn of_relation(node: &Node, letters: Letters, degrees: bool) -> Option<Real> {
+        let go = |node: &Node| Real::of_relation(node, letters, degrees);
         let boxed = |node: &Node| go(node).map(Box::new);
         let minus = |value: Real| Real::Product(vec![Real::Constant(-1.0), value]);
         if node.variables().is_empty() {
-            return Real::of_expr(&expr::lower(node, degrees).ok()?, unknown);
+            return Real::of_letters(&expr::lower(node, degrees).ok()?, letters);
         }
         Some(match node {
-            Node::Variable(name) if *name == unknown => Real::Unknown,
+            Node::Variable(name) if *name == letters.0 => Real::Unknown,
+            Node::Variable(name) if Some(*name) == letters.1 => Real::Other,
             Node::Group(inner, _) | Node::Plus(inner) => go(inner)?,
             Node::Negate(inner) => minus(go(inner)?),
             Node::Percent(inner) => Real::Product(vec![Real::Constant(0.01), go(inner)?]),
@@ -151,20 +177,25 @@ impl Real {
                 }
             }
             // A derivative or a primitive is drawn from its symbolic result.
-            Node::Call { .. } => Real::of_expr(&expr::lower(node, degrees).ok()?, unknown)?,
+            Node::Call { .. } => Real::of_letters(&expr::lower(node, degrees).ok()?, letters)?,
             _ => return None,
         })
     }
 
     pub fn of_expr(value: &Expr, unknown: char) -> Option<Real> {
-        let go = |value: &Expr| Real::of_expr(value, unknown);
+        Real::of_letters(value, (unknown, None))
+    }
+
+    pub fn of_letters(value: &Expr, letters: Letters) -> Option<Real> {
+        let go = |value: &Expr| Real::of_letters(value, letters);
         let boxed = |value: &Expr| go(value).map(Box::new);
         let all = |items: &[Expr]| items.iter().map(go).collect::<Option<Vec<_>>>();
         Some(match value {
             Expr::Num(q) => Real::Constant(to_f64(q)),
             Expr::Const(Constant::Pi) => Real::Constant(PI),
             Expr::Const(Constant::E) => Real::Constant(E),
-            Expr::Var(name) if *name == unknown => Real::Unknown,
+            Expr::Var(name) if *name == letters.0 => Real::Unknown,
+            Expr::Var(name) if Some(*name) == letters.1 => Real::Other,
             Expr::Var(_) => return None,
             Expr::Add(items) => Real::Sum(all(items)?),
             Expr::Mul(items) => Real::Product(all(items)?),
@@ -193,6 +224,34 @@ impl Real {
             Expr::Abs(argument) => Real::Function(Function::Abs, boxed(argument)?),
             Expr::Log(base, argument) => Real::Log(boxed(base)?, boxed(argument)?),
         })
+    }
+
+    fn depends(&self, on: Axis) -> bool {
+        match self {
+            Real::Constant(_) => false,
+            Real::Unknown => on == Axis::X,
+            Real::Other => on == Axis::Y,
+            Real::Sum(items) | Real::Product(items) => items.iter().any(|item| item.depends(on)),
+            Real::Quotient(a, b) | Real::Power(a, b) | Real::Log(a, b) => a.depends(on) || b.depends(on),
+            Real::RationalPower(a, ..) | Real::Function(_, a) => a.depends(on),
+        }
+    }
+
+    /// The k of k·y + g(x), or of k·x + g(y); `None` when it has no such form.
+    pub fn slope(&self, on: Axis) -> Option<f64> {
+        let constant = |value: &Real| !value.depends(Axis::X) && !value.depends(Axis::Y);
+        match self {
+            _ if !self.depends(on) => Some(0.0),
+            Real::Unknown | Real::Other => Some(1.0),
+            Real::Sum(items) => items.iter().map(|item| item.slope(on)).sum(),
+            Real::Product(items) => {
+                let (fixed, rest): (Vec<_>, Vec<_>) = items.iter().partition(|item| constant(item));
+                let [only] = rest[..] else { return None };
+                Some(only.slope(on)? * fixed.iter().map(|item| item.at(0.0)).product::<f64>())
+            }
+            Real::Quotient(a, b) if constant(b) => Some(a.slope(on)? / b.at(0.0)),
+            _ => None,
+        }
     }
 }
 

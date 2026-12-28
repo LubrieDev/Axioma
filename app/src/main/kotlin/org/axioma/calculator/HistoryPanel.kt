@@ -96,9 +96,11 @@ class HistoryPanel(
         row.addView(
             MathView(context, glyphs, tex, description, context.getColor(R.color.text)).apply {
                 setMathSize(20f)
+                minimumHeight = context.px(80f)
+                tallest = context.px(200f)
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             },
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.px(80f)),
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         // Trigonometry depends on the angle unit; say which one the entry used.
         if (usesAngles(entry.expression)) {
@@ -108,7 +110,7 @@ class HistoryPanel(
     }
 
     companion object {
-        private val ANGLES = Regex("(?:sin|cos|tan|cot|sec|csc)(?!h)")
+        private val ANGLES = Regex("(?:sin|cos|tan|cot|sec|csc)(?!h)|\\b(?:arg|polar)\\b")
 
         /** Whether the angle unit changes what an expression is worth. */
         fun usesAngles(expression: String) = ANGLES.containsMatchIn(expression)

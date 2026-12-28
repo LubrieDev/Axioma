@@ -28,8 +28,8 @@ above them. The complete palette is in `values/colors.xml` and
   have no serifs, like the icons beside them. Text is Regular; controls and titles
   are Medium.
 - Serifs are only for typeset formulas.
-- Fluvent has no Greek and no ∛ or ∜ yet. π comes from the system font, and the root
-  keys raise a number over the √ of Fluvent.
+- Fluvent has no ∛ or ∜ yet, so the root keys raise a number over its √. Glyphs it
+  lacks come from the system font.
 - MathJax draws formulas and results in its own typeface, New Computer Modern.
 
 ## Composition
@@ -43,7 +43,7 @@ The layout takes the order of the Samsung calculator, drawn with Design:
 - The keypad opens with clear, backspace, percent and divide, and closes with
   brackets, zero, decimal point and equals.
 - The scientific mode fits nine rows in the height of the basic five, so switching
-  never moves the display. A swap key turns to a second page of functions.
+  never moves the display. A swap key turns the pages of functions.
 - History takes the place of the keypad and leaves the display in view.
 - Landscape puts the display beside the keypad, and functions beside the digits.
 - Settings and credits are two pages of one dialog, laid out like those of ADB Scan: a

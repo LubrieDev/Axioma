@@ -32,4 +32,10 @@
     <color name="on_accent">#FFFFFF</color>
     <color name="error_text">#C01C28</color>
     <color name="shadow">#14000000</color>
+    <!-- Curves after the first, which takes the accent. -->
+    <color name="curve_2">#2F6FB5</color>
+    <color name="curve_3">#3F8748</color>
+    <color name="curve_4">#8455A8</color>
+    <color name="curve_5">#96700A</color>
+    <color name="curve_6">#1B7F88</color>
 </resources>

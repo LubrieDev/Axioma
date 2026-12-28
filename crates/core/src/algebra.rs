@@ -423,7 +423,7 @@ fn irrational_pair(p: &Poly, unknown: &Expr) -> Result<Option<[Expr; 2]>> {
 }
 
 /// A sum times the common denominator of its terms, and that denominator.
-fn cleared(value: &Expr) -> Result<(Expr, Nat)> {
+pub fn cleared(value: &Expr) -> Result<(Expr, Nat)> {
     let Expr::Add(terms) = value else { return Ok((value.clone(), Nat::one())) };
     let below = terms.iter().fold(Nat::one(), |acc, term| {
         let d = split_coefficient(term).0.denominator().clone();
@@ -486,41 +486,6 @@ pub fn cross(factored: &Expr, v: char) -> Option<Cross> {
     Some(Cross { sum, middle, product: (q.clone(), s.clone()), last })
 }
 
-/// The prime factors of a whole number, or `None` when one is out of reach.
-fn primes(n: &Nat) -> Option<Vec<(Nat, usize)>> {
-    let mut rest = n.clone();
-    let mut found = Vec::new();
-    let mut p = 2u32;
-    while !rest.is_one() {
-        let small = rest.to_u64();
-        if small.is_some_and(|r| u64::from(p) * u64::from(p) > r) {
-            found.push((rest, 1));
-            break;
-        }
-        // A 64-bit remainder with factors past this limit takes too long on a phone.
-        if p > 3_000_000 {
-            return None;
-        }
-        let mut count = 0;
-        loop {
-            let (quotient, remainder) = match rest.to_u64() {
-                Some(r) => (Nat::from_u64(r / u64::from(p)), (r % u64::from(p)) as u32),
-                None => rest.divmod_small(p),
-            };
-            if remainder != 0 {
-                break;
-            }
-            rest = quotient;
-            count += 1;
-        }
-        if count > 0 {
-            found.push((Nat::from_u64(u64::from(p)), count));
-        }
-        p += if p == 2 { 1 } else { 2 };
-    }
-    Some(found)
-}
-
 /// The value as a product: primes of a number, irreducible factors of a
 /// polynomial over ℚ, or whatever its terms have in common.
 pub fn factored(value: &Expr) -> Result<Expr> {
@@ -533,7 +498,7 @@ pub fn factored(value: &Expr) -> Result<Expr> {
             if n.is_zero() || n.is_one() {
                 continue;
             }
-            for (p, k) in primes(n).ok_or(EvaluationError::ResourceLimit)? {
+            for (p, k) in crate::numbers::primes(n).ok_or(EvaluationError::ResourceLimit)? {
                 let base = Expr::Num(Rational::integer(false, p));
                 let k = k as i64 * sign;
                 items.push(Expr::Pow(Box::new(base), Box::new(int(k))));
@@ -720,13 +685,34 @@ fn common_factor(value: &Expr) -> Result<(Vec<Expr>, Expr)> {
 }
 
 /// How long a form looks, with a price on fractions inside fractions.
-fn cost(value: &Expr) -> usize {
+pub fn cost(value: &Expr) -> usize {
     let latex = print::latex(value);
     print::visible_width(&latex) + 3 * latex.matches("\\frac").count()
 }
 
+/// −(u − v)/a as (v − u)/a.
+fn turned(value: &Expr) -> Option<Expr> {
+    let Expr::Mul(items) = value else { return None };
+    let number = items.iter().position(|item| item.as_num().is_some_and(Rational::is_negative))?;
+    let is_sum = |item: &Expr| match item {
+        Expr::Pow(base, e) => matches!(**base, Expr::Add(_)) && *e.as_ref() == int(-1),
+        other => matches!(other, Expr::Add(_)),
+    };
+    let sum = items.iter().position(is_sum)?;
+    let mut items = items.clone();
+    items[number] = neg(items[number].clone()).ok()?;
+    items[sum] = match &items[sum] {
+        Expr::Pow(base, e) => Expr::Pow(Box::new(neg((**base).clone()).ok()?), e.clone()),
+        other => neg(other.clone()).ok()?,
+    };
+    items.retain(|item| !item.as_num().is_some_and(Rational::is_one));
+    Some(Expr::Mul(items))
+}
+
 /// The shortest of the equivalent forms the engine knows how to write.
 pub fn simplified(value: &Expr) -> Expr {
+    let shorter = turned(value).filter(|form| cost(form) < cost(value));
+    let value = shorter.as_ref().unwrap_or(value);
     let mut forms = vec![value.clone()];
     if let [v] = unknowns(value)[..] {
         if let Some((top, bottom)) = fraction(value, v) {
@@ -754,6 +740,8 @@ pub fn simplified(value: &Expr) -> Expr {
             }
         }
     }
+    forms.extend(crate::multi::reduced(value));
+    forms.extend(crate::rewrite::fewer_waves(value));
     if let Ok((common, rest)) = common_factor(value) {
         if !common.is_empty() {
             let mut items = common;

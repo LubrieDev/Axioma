@@ -122,7 +122,34 @@ impl Poly {
     }
 
     pub fn eval(&self, x: &Rational) -> Rational {
-        self.0.iter().rev().fold(Rational::zero(), |acc, c| acc.mul(x).add(c))
+        let (value, unit) = self.scaled(x);
+        Rational::new(value.is_negative(), value.numerator().clone(), unit)
+    }
+
+    /// The value at x as an integer over another one, not reduced: one common
+    /// divisor per step is most of the work when the degree is high.
+    fn scaled(&self, x: &Rational) -> (Rational, Nat) {
+        let shared =
+            self.0.iter().fold(Nat::one(), |all, c| all.mul(&c.denominator().divmod(&all.gcd(c.denominator())).0));
+        let (a, b) = (Rational::integer(x.is_negative(), x.numerator().clone()), x.denominator());
+        let mut unit = shared.clone();
+        let mut value = Rational::zero();
+        for (i, c) in self.0.iter().rev().enumerate() {
+            if i > 0 {
+                value = value.mul(&a);
+                unit = unit.mul(b);
+            }
+            if !c.is_zero() {
+                let size = c.numerator().mul(&unit.divmod(c.denominator()).0);
+                value = value.add(&Rational::integer(c.is_negative(), size));
+            }
+        }
+        (value, unit)
+    }
+
+    fn sign(&self, x: &Rational) -> std::cmp::Ordering {
+        let value = self.scaled(x).0;
+        compare(&value, &Rational::zero())
     }
 
     /// `(c, p)` with `self = c·p`, where p has integer coefficients without a
@@ -218,14 +245,21 @@ impl Poly {
         let mut x = if a < 0.0 { start.neg() } else { start };
         let slope = self.derivative();
         for precision in [32, 64, digits + 8] {
-            let step = self.eval(&x).div(&slope.eval(&x))?;
-            x = rounded(&x.sub(&step), precision.min(digits + 8));
+            let precision = precision.min(digits + 8);
+            let ((above, unit), (below, other)) = (self.scaled(&x), slope.scaled(&x));
+            if below.is_zero() {
+                return None;
+            }
+            let size = above.numerator().mul(&other).mul(&Nat::pow10(precision + 2));
+            let size = size.divmod(&below.numerator().mul(&unit)).0;
+            let step = Rational::new(above.is_negative() != below.is_negative(), size, Nat::pow10(precision + 2));
+            x = rounded(&x.sub(&step), precision);
         }
         let margin = Rational::new(false, Nat::one(), Nat::pow10(digits + 1));
         let (before, after) = (x.sub(&margin), x.add(&margin));
         let proven = compare(&before, low).is_gt()
             && compare(&after, high).is_lt()
-            && self.eval(&before).is_negative() != self.eval(&after).is_negative();
+            && self.sign(&before).is_lt() != self.sign(&after).is_lt();
         proven.then_some(x)
     }
 
@@ -238,7 +272,7 @@ impl Poly {
         let chain = self.sturm();
         let changes = |x: &Rational| {
             let signs: Vec<bool> =
-                chain.iter().map(|p| p.eval(x)).filter(|v| !v.is_zero()).map(|v| v.is_negative()).collect();
+                chain.iter().map(|p| p.sign(x)).filter(|sign| sign.is_ne()).map(|sign| sign.is_lt()).collect();
             signs.windows(2).filter(|pair| pair[0] != pair[1]).count()
         };
         // Cauchy's bound on the size of every root.
@@ -266,18 +300,18 @@ impl Poly {
             }
             // One root in (low, high]: bisect on the sign.
             let (mut low, mut high) = (low, high);
-            if self.eval(&high).is_zero() {
+            if self.sign(&high).is_eq() {
                 roots.push(high);
                 continue;
             }
-            let above = self.eval(&high).is_negative();
+            let above = self.sign(&high).is_lt();
             while compare(&high.sub(&low), &tolerance).is_gt() {
                 let middle = low.add(&high).mul(&half);
-                let value = self.eval(&middle);
-                if value.is_zero() {
+                let sign = self.sign(&middle);
+                if sign.is_eq() {
                     low = middle.clone();
                     high = middle;
-                } else if value.is_negative() == above {
+                } else if sign.is_lt() == above {
                     high = middle;
                 } else {
                     low = middle;
@@ -317,15 +351,18 @@ fn times(a: Complex, b: Complex) -> Complex {
     (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0)
 }
 
-/// All complex roots at once, by the Durand–Kerner iteration.
-fn complex_roots(p: &Poly) -> Option<Vec<Complex>> {
-    let monic: Vec<f64> = p.monic().0.iter().map(to_f64).collect();
-    if monic.iter().any(|c| !c.is_finite()) {
+/// All complex roots at once, by the Durand–Kerner iteration, of a polynomial
+/// given from its constant term up.
+pub fn complex_roots(coefficients: &[Complex]) -> Option<Vec<Complex>> {
+    let lead = coefficients.last()?;
+    let size = lead.0 * lead.0 + lead.1 * lead.1;
+    let monic: Vec<Complex> = coefficients.iter().map(|c| times(*c, (lead.0 / size, -lead.1 / size))).collect();
+    if monic.iter().any(|c| !c.0.is_finite() || !c.1.is_finite()) {
         return None;
     }
-    let n = p.degree();
-    let radius = 1.0 + monic[..n].iter().fold(0.0f64, |m, c| m.max(c.abs()));
-    let radius = radius.min(monic[0].abs().powf(1.0 / n as f64).max(1.0) * 2.0);
+    let n = monic.len() - 1;
+    let radius = 1.0 + monic[..n].iter().fold(0.0f64, |m, c| m.max(c.0.hypot(c.1)));
+    let radius = radius.min(monic[0].0.hypot(monic[0].1).powf(1.0 / n as f64).max(1.0) * 2.0);
     let mut roots: Vec<Complex> = (0..n)
         .map(|k| {
             let angle = std::f64::consts::TAU * k as f64 / n as f64 + 0.4;
@@ -338,7 +375,7 @@ fn complex_roots(p: &Poly) -> Option<Vec<Complex>> {
             let z = roots[i];
             let value = monic.iter().rev().fold((0.0, 0.0), |acc, c| {
                 let t = times(acc, z);
-                (t.0 + c, t.1)
+                (t.0 + c.0, t.1 + c.1)
             });
             let below =
                 (0..n).filter(|j| *j != i).fold((1.0, 0.0), |acc, j| times(acc, (z.0 - roots[j].0, z.1 - roots[j].1)));
@@ -371,7 +408,8 @@ fn split(p: &Poly) -> Vec<Poly> {
         let rest = p.divmod(&Poly::unknown()).0;
         return [vec![Poly::unknown()], split(&rest)].concat();
     }
-    let Some(roots) = complex_roots(p) else { return vec![p.clone()] };
+    let coefficients: Vec<Complex> = p.0.iter().map(|c| (to_f64(c), 0.0)).collect();
+    let Some(roots) = complex_roots(&coefficients) else { return vec![p.clone()] };
     let (n, lead) = (roots.len(), to_f64(&p.lead()));
     let mut subsets: Vec<u32> = (1..1u32 << n).filter(|s| s.count_ones() as usize <= n / 2).collect();
     subsets.sort_by_key(|s| s.count_ones());

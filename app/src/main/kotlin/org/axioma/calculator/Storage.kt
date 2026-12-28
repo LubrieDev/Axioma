@@ -41,6 +41,24 @@ class CalculatorSettings(private val context: Context) {
         get() = preferences.getBoolean("keep_screen_on", false)
         set(value) = preferences.edit().putBoolean("keep_screen_on", value).apply()
 
+    /** What was last drawn, as written. */
+    var curves: List<String>
+        get() = try {
+            JSONArray(preferences.getString("curves", "[]")).let { array -> List(array.length()) { array.getString(it) } }
+        } catch (_: JSONException) {
+            emptyList()
+        }
+        set(value) = preferences.edit().putString("curves", JSONArray(value).toString()).apply()
+
+    /** What the letters of the graph other than x and y were last worth. */
+    var letters: Map<String, Double>
+        get() = try {
+            JSONObject(preferences.getString("letters", "{}")!!).let { saved -> saved.keys().asSequence().associateWith { saved.getDouble(it) } }
+        } catch (_: JSONException) {
+            emptyMap()
+        }
+        set(value) = preferences.edit().putString("letters", JSONObject(value).toString()).apply()
+
     enum class Theme { SYSTEM, LIGHT, DARK }
 
     companion object {

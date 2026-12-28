@@ -6,12 +6,20 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.drawable.ClipDrawable
+import android.graphics.drawable.LayerDrawable
+import android.os.Build
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
+import java.math.BigDecimal
+import java.math.MathContext
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Ordo segmented control (from Tactus): field track with radius 11 and padding 3; the
@@ -135,5 +143,85 @@ class OrdoSwitch(context: Context, checked: Boolean) : View(context) {
         paint.color = context.getColor(R.color.on_accent)
         canvas.drawCircle(margin + thumb + position * (width - 2 * (margin + thumb)), radius, thumb, paint)
         paint.clearShadowLayer()
+    }
+}
+
+/** The value of a letter: a number to rewrite and a slider with an accent track and a white thumb. */
+@SuppressLint("ViewConstructor")
+class LetterSlider(
+    context: Context, letter: String, value: Double, onEdit: () -> Unit, private val onSlide: (Double, Boolean) -> Unit,
+) : LinearLayout(context) {
+    /** The slider goes from −[reach] to [reach], a power of ten. */
+    private val reach = generateSequence(10.0) { it * 10 }.first { abs(value) <= it || it >= 1e300 }
+    private val number = context.label("", 15f).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        fontFeatureSettings = "tnum"
+        maxLines = 1
+        setPadding(context.px(14f), 0, context.px(8f), 0)
+        background = context.control(0, 8f)
+        contentDescription = context.getString(R.string.letter_edit, letter)
+        setOnClickListener { onEdit() }
+    }
+    private val bar = SeekBar(context).apply {
+        max = 2 * STEPS
+        progress = (value / reach * STEPS).roundToInt() + STEPS
+        contentDescription = context.getString(R.string.letter_value, letter)
+        progressDrawable = track()
+        thumb = context.surface(context.getColor(R.color.on_accent), 10f, context.getColor(R.color.border_strong)).apply { setSize(context.px(20f), context.px(20f)) }
+        thumbOffset = 0
+        splitTrack = false
+        background = null
+        setPadding(0, 0, 0, 0)
+    }
+
+    init {
+        gravity = Gravity.CENTER_VERTICAL
+        write(letter, value)
+        addView(number, LayoutParams(context.px(104f), context.px(44f)))
+        addView(bar, LayoutParams(0, context.px(44f), 1f).apply { marginStart = context.px(4f); marginEnd = context.px(12f) })
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            private var held = false
+
+            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                write(letter, chosen(progress))
+                onSlide(chosen(progress), !held)
+            }
+
+            override fun onStartTrackingTouch(bar: SeekBar) {
+                held = true
+            }
+
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                held = false
+                onSlide(chosen(bar.progress), true)
+            }
+        })
+    }
+
+    private fun chosen(progress: Int) = BigDecimal.valueOf(reach).multiply(BigDecimal(progress - STEPS)).divide(BigDecimal(STEPS)).toDouble()
+
+    private fun write(letter: String, value: Double) {
+        number.text = "$letter = ${plain(BigDecimal(value).round(MathContext(6)))}"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) bar.stateDescription = number.text
+    }
+
+    // Lint takes the platform's id of the progress layer for something else.
+    @SuppressLint("ResourceType")
+    private fun track(): LayerDrawable {
+        fun line(color: Int) = context.surface(context.getColor(color), 2f).apply { setSize(0, context.px(4f)) }
+        return LayerDrawable(arrayOf(line(R.color.field_hover), ClipDrawable(line(R.color.accent), Gravity.START, ClipDrawable.HORIZONTAL))).apply {
+            setId(0, android.R.id.background)
+            setId(1, android.R.id.progress)
+            for (i in 0..1) {
+                setLayerHeight(i, context.px(4f))
+                setLayerGravity(i, Gravity.CENTER_VERTICAL or Gravity.FILL_HORIZONTAL)
+            }
+        }
+    }
+
+    private companion object {
+        /** On each side of zero. */
+        const val STEPS = 100
     }
 }

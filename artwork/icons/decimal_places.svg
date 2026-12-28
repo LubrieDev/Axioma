@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="28" height="24" viewBox="0 0 28 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+  <title>Decimal places</title>
+  <path fill="currentColor" d="M4.5,12A1,1 0 1,0 6.5,12A1,1 0 1,0 4.5,12Z"/>
+  <path d="M14.9,8.2C14.9,10.74 13.69,12.8 12.2,12.8C10.71,12.8 9.5,10.74 9.5,8.2C9.5,5.66 10.71,3.6 12.2,3.6C13.69,3.6 14.9,5.66 14.9,8.2Z M22.7,8.2C22.7,10.74 21.49,12.8 20,12.8C18.51,12.8 17.3,10.74 17.3,8.2C17.3,5.66 18.51,3.6 20,3.6C21.49,3.6 22.7,5.66 22.7,8.2Z"/>
+  <path d="M9.5,18.2H22.7 M9.5,15.9V20.5 M22.7,15.9V20.5"/>
+</svg>

@@ -51,16 +51,12 @@ android {
         }
     }
     buildTypes {
-        // Function graphs are unfinished: the published app shows the entry dimmed.
-        val graphing = providers.gradleProperty("axiomaGraphing").orNull?.toBooleanStrict()
         debug {
-            buildConfigField("boolean", "GRAPHING", "${graphing ?: true}")
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-dev"
         }
         release {
             isDebuggable = false
-            buildConfigField("boolean", "GRAPHING", "${graphing ?: false}")
             if (releaseStore != null) { signingConfig = signingConfigs.getByName("permanentRelease") }
         }
     }

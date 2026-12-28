@@ -25,6 +25,18 @@ object CalculatorInput {
         "sin" to "\\sin(|)", "cos" to "\\cos(|)", "tan" to "\\tan(|)",
         "ln" to "\\ln(|)", "log" to "\\log(|)",
         "factor" to "factor(|)", "expand" to "expand(|)",
+        "apart" to "apart(|)", "together" to "together(|)", "complete" to "complete(|)",
+        "logsplit" to "logsplit(|)", "logjoin" to "logjoin(|)",
+        "texpand" to "texpand(|)", "tcollect" to "tcollect(|)", "tfactor" to "tfactor(|)",
+        "gcd" to "gcd(|;)", "lcm" to "lcm(|;)", "ncr" to "ncr(|;)",
+        "matrix2" to "\\begin{bmatrix}|&\\\\&\\end{bmatrix}",
+        "matrix3" to "\\begin{bmatrix}|&&\\\\&&\\\\&&\\end{bmatrix}",
+        "det" to "\\det(|)", "rank" to "rank(|)", "rref" to "rref(|)", "eig" to "eig(|)",
+        "taylor" to "taylor(|;;)", "tangent" to "tangent(|;)",
+        "isprime" to "isprime(|)", "divisors" to "divisors(|)", "cfrac" to "cfrac(|)",
+        "conj" to "conj(|)", "arg" to "arg(|)", "polar" to "polar(|)", "csolve" to "csolve(|)",
+        "dsolve" to "dsolve(|)", "conic" to "conic(|)", "mean" to "mean(|)", "stdev" to "stdev(|)",
+        "linreg" to "linreg(|)", "quadreg" to "quadreg(|)", "expreg" to "expreg(|)",
     ).mapValues { (_, value) -> Pair(value.substringBefore('|').replace('¦', '|'), value.substringAfter('|').replace('¦', '|')) }
 
     /** The equals sign of an equation, as opposed to the key that calculates. */
@@ -42,18 +54,25 @@ object CalculatorInput {
     /** `+/−`: changes the sign of the number or factor before the cursor. */
     const val NEGATE = "+/−"
 
-    private val UNIT = Regex("\\\\(?:left|right)\\s*[|()\\[\\].]|\\\\,\\s*d[a-z]|\\\\[a-zA-Z]+\\s?|\\\\.|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[\\s\\S]")
+    /** `y′`, and one prime more after another. */
+    const val PRIME = "y'"
+
+    private val UNIT = Regex("\\\\(?:begin|end)\\{[a-z]*\\}|\\\\(?:left|right)\\s*[|()\\[\\].]|\\\\,\\s*d[a-z]|\\\\[a-zA-Z]+\\s?|\\\\.|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[\\s\\S]")
 
     /** The commands, letters and signs of [text], each of which is typed or deleted whole. */
     private fun units(text: String): List<String> = UNIT.findAll(text).map { it.value }.toList()
 
-    private fun starts(unit: String) = unit in listOf("(", "[", "{") || unit.startsWith("\\left")
-    private fun ends(unit: String) = unit in listOf(")", "]", "}") || unit.startsWith("\\right") && unit.last() in "|)]."
+    private fun starts(unit: String) = unit in listOf("(", "[", "{") || unit.startsWith("\\left") || unit.startsWith("\\begin{")
+    private fun ends(unit: String) = unit in listOf(")", "]", "}") || unit.startsWith("\\end{") ||
+        unit.startsWith("\\right") && unit.last() in "|)]."
+
+    /** Between two entries of a matrix. */
+    private fun separates(unit: String) = unit == "&" || unit == "\\\\"
 
     private fun operator(c: Char) = c in "+-−*/×÷^"
 
     /** Units after which a new operand starts. */
-    private fun opens(unit: String) = starts(unit) || unit.trim() in listOf("\\to", "\\cdot", "\\times", "\\div") ||
+    private fun opens(unit: String) = starts(unit) || separates(unit) || unit.trim() in listOf("\\to", "\\cdot", "\\times", "\\div") ||
         unit.length == 1 && (operator(unit[0]) || unit[0] in ";=≠<>≤≥_")
 
     /** Where the group that ends at index [end] starts. */
@@ -82,14 +101,18 @@ object CalculatorInput {
         return units.isNotEmpty() && !opens(units.last()) && !awaitsBody(units)
     }
 
+    private val POWERS = listOf("^2", "^3", "^{-1}", "^T")
+
     /** Keys that act on a finished result instead of starting a new expression. */
     @JvmStatic
-    fun continues(key: String) = key == "%" || key == "!" || key == "^2" || key == "^3" ||
+    fun continues(key: String) = key == "%" || key == "!" || key in POWERS ||
         key == INVERT || key == NEGATE || (key.length == 1 && operator(key[0]))
 
     /** The source without the marks that only typesetting needs, for a screen reader. */
     @JvmStatic
-    fun spoken(source: String) = source.replace(Regex("\\\\(?:left|right|,)"), " ").replace(Regex("(?<![a-zA-Z0-9])\\\\"), "").replace(Regex("[\\\\{}$]"), " ")
+    fun spoken(source: String) = source.replace(Regex("\\\\begin\\{[a-z]*\\}"), "[")
+        .replace(Regex("\\\\end\\{[a-z]*\\}"), "]").replace("\\\\", "; ").replace("&", ", ")
+        .replace(Regex("\\\\(?:left|right|,)"), " ").replace(Regex("(?<![a-zA-Z0-9])\\\\"), "").replace(Regex("[\\\\{}$]"), " ")
         .replace(Regex("\\s+"), " ").replace(" (", "(").trim()
 
     /** Where the factor that ends at the end of [text] starts: after the last operator or open bracket. */
@@ -118,7 +141,7 @@ object CalculatorInput {
         return true
     }
 
-    private val NEXT_PLACE = Regex("^(?:\\}\\^\\{|\\]\\{|\\}\\{|\\}|\\\\right\\||\\\\,\\s*d[a-z])")
+    private val NEXT_PLACE = Regex("^(?:&|\\\\\\\\|\\\\end\\{[a-z]*\\}|\\}\\^\\{|\\]\\{|\\}\\{|\\}|\\\\right\\||\\\\,\\s*d[a-z])")
 
     /** How far the next place of a template is, or 0 when the cursor is not at the end of one. */
     private fun toNextPlace(prefix: String, suffix: String): Int {
@@ -164,9 +187,38 @@ object CalculatorInput {
             // Behind a group: what it holds goes first, so that braces stay in pairs.
             last == "}" || last.startsWith("\\right") || last.startsWith("\\,") -> backspace(text, before)
             last == "{" || last == "[" && prefix.endsWith("\\sqrt[") -> leaveGroup(text, units, cursor)
+            last.startsWith("\\end{") -> backspace(text, before)
+            // An empty entry gives way to the one before it, and an empty matrix goes whole.
+            separates(last) && insideMatrix(units) -> backspace(text, before)
+            last.startsWith("\\begin{") -> {
+                val end = groupEnd(text, cursor)
+                val entries = units(text.substring(cursor, end)).dropLast(1)
+                if (entries.all { separates(it) || it.isBlank() }) Edit(text.removeRange(before, end), before) else Edit(text, cursor)
+            }
             last.startsWith("\\left") -> unwrap(text, before, cursor)
             else -> Edit(text.substring(0, before) + suffix, before)
         }
+    }
+
+    private fun insideMatrix(units: List<String>): Boolean {
+        var depth = 0
+        for (unit in units.asReversed()) {
+            if (ends(unit)) depth++
+            if (starts(unit) && depth-- == 0) return unit.startsWith("\\begin{")
+        }
+        return false
+    }
+
+    /** Where the group open at [from] ends, its closing mark included. */
+    private fun groupEnd(text: String, from: Int): Int {
+        var depth = 1
+        var position = from
+        for (unit in units(text.substring(from))) {
+            position += unit.length
+            if (starts(unit)) depth++
+            if (ends(unit) && --depth == 0) break
+        }
+        return position
     }
 
     /** From the start of a `{…}`: back into the group before it, or out of the command it belongs to. */
@@ -218,13 +270,14 @@ object CalculatorInput {
                 val result = prefix + template.first + template.second + suffix
                 return if (result.length > LIMIT) Edit(text, from) else Edit(result, prefix.length + template.first.length)
             }
-            key in listOf("%", "!", "^2", "^3") && !operand -> return Edit(text, from)
+            (key == "%" || key == "!" || key in POWERS) && !operand -> return Edit(text, from)
             key == INVERT && completed -> {
                 val result = "1÷$text"
                 return if (result.length > LIMIT) Edit(text, from) else Edit(result, result.length)
             }
             key == INVERT -> insert = if (operand) "×1÷" else "1÷"
             key == EQUALS -> insert = "="
+            key == PRIME && Regex("y'+$").containsMatchIn(prefix) -> insert = "'"
             key.length > 1 && key[0].isDigit() -> insert = if (operand) "×$key" else key
             key == ROOT -> {
                 var number = prefix.length
@@ -239,7 +292,9 @@ object CalculatorInput {
                 val step = toNextPlace(prefix, suffix)
                 if (step > 0) return Edit(text, from + step)
                 val open = !placeIsComplete(prefix)
-                if (open && operand && suffix.startsWith(")")) return Edit(text, from + 1)
+                // Past the end of a function's argument, unless a bracket inside it is still open.
+                val closed = units(text).let { units -> units.count { it == "(" } <= units.count { it == ")" } }
+                if (open && operand && closed && (suffix.startsWith(")") || suffix.startsWith(";"))) return Edit(text, from + 1)
                 insert = if (open && operand) ")" else "("
             }
             key == "." -> {

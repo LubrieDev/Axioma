@@ -170,19 +170,60 @@ class SmokeInstrumentation : Instrumentation() {
             }
         }
         check("curves") {
-            NativeCalculator.curve("x^2-4", false)!!.use { curve ->
+            NativeCalculator.curve("x^2-4", false).use { curve ->
                 require(curve.at(3.0) == 5.0)
                 val trace = curve.trace(org.axioma.engine.Viewport(-5.0, 5.0, -5.0, 5.0, 500.0, 500.0))
                 require(trace.marks.count { it.kind == org.axioma.engine.MarkKind.ZERO } == 2) { trace.marks.toString() }
             }
-            require(NativeCalculator.curve("x^2=4", false) == null)
+            require(NativeCalculator.curveParts("x^2=4", false).size == 2)
+            NativeCalculator.curve("x^2+y^2=25", false).use { circle ->
+                NativeCalculator.curve("y=x+1", false).use { line ->
+                    val view = org.axioma.engine.Viewport(-10.0, 10.0, -10.0, 10.0, 500.0, 500.0)
+                    require(circle.crossings(line, view).map { Math.round(it.x) to Math.round(it.y) }.toSet() == setOf(-4L to -3L, 3L to 4L))
+                }
+            }
+            NativeCalculator.curve("y<x", false).use { region ->
+                val shade = region.trace(org.axioma.engine.Viewport(-1.0, 1.0, -1.0, 1.0, 100.0, 100.0)).region!!
+                require(shade.cells.size == (shade.columns * shade.rows).toInt())
+            }
+        }
+        check("letters take a value") {
+            require(NativeCalculator.lettersWithValues("y=a x+b") == listOf("a", "b"))
+            NativeCalculator.curve("y=a x+b", false, mapOf("a" to 2.0)).use { require(it.at(3.0) == 7.0) { it.at(3.0).toString() } }
+            NativeCalculator.curve("x^2+y^2=0", false).use {
+                val marks = it.trace(org.axioma.engine.Viewport(-5.0, 5.0, -5.0, 5.0, 500.0, 500.0)).marks
+                require(marks.any { mark -> mark.kind == org.axioma.engine.MarkKind.ISOLATED }) { marks.toString() }
+            }
+        }
+        check("steps") {
+            val steps = NativeCalculator.steps("diff(x^2*sin(x))", false, true, 10)
+            require(steps.first().rule == org.axioma.engine.Rule.GIVEN && steps.any { it.rule == org.axioma.engine.Rule.PRODUCT_RULE }) { steps.toString() }
+            require(NativeCalculator.steps("dsolve(y'=y)", false, true, 10).last().latex == "y=Ce^{x}")
+            for (source in listOf("2+2", "x+")) {
+                require(runCatching { NativeCalculator.steps(source, false, true, 10) }.isFailure) { source }
+            }
+        }
+        check("identities and expressions written another way") {
+            for ((source, expected) in listOf(
+                "sin(2x)=2sin(x)cos(x)" to "x∈ℝ", "apart(1/(x^2-1))" to "1/(2(x-1))-1/(2(x+1))", "complete(x^2+6x+5)" to "(x+3)^2-4",
+                "logjoin(2ln(x)-ln(x+1))" to "ln(x^2/(x+1))", "tfactor(sin(5x)+sin(3x))" to "2sin(4x)cos(x)",
+            )) {
+                NativeCalculator.calculate(source, false).text.let { require(it == expected) { "$source: $it" } }
+            }
+            require(NativeCalculator.steps("complete(x^2+6x+5)", false, true, 10).any { it.rule == org.axioma.engine.Rule.COMPLETE_SQUARE })
+        }
+        check("complex numbers, conics and data") {
+            for ((source, expected) in listOf("(1+i)^2" to "2i", "conic(x^2+y^2=25)" to "x^2+y^2=25", "mean(1;2;3;4)" to "5/2", "y'=y" to "y=Ce^x")) {
+                NativeCalculator.calculate(source, false).text.let { require(it.startsWith(expected)) { "$source: $it" } }
+            }
+            require(NativeCalculator.calculate("conic(x^2+y^2=25)", false).note() == R.string.notice_circle)
         }
         check("two fingers zoom the graph around them") {
             var before = DoubleArray(0)
             var after = DoubleArray(0)
             var lifted = DoubleArray(0)
             runOnMainSync {
-                val view = GraphView(targetContext, NativeCalculator.curve("x^2-4", false)!!, false)
+                val view = GraphView(targetContext, false).apply { plots = listOf(Plot(NativeCalculator.curve("x^2-4", false), R.color.accent)) }
                 view.layout(0, 0, 1000, 1000)
                 before = view.save()
                 val start = SystemClock.uptimeMillis()
@@ -208,6 +249,14 @@ class SmokeInstrumentation : Instrumentation() {
             require(after[2] < before[2] / 1.4 && after[2] > before[2] / 5) { "${before[2]} to ${after[2]}" }
             require(abs(after[0] - before[0]) < before[2] / 100) { "moved to ${after[0]}" }
             require(lifted.contentEquals(after)) { "jumped when a finger left" }
+        }
+        check("a turned screen keeps the scale of the graph") {
+            runOnMainSync {
+                fun graph() = GraphView(targetContext, false).apply { plots = listOf(Plot(NativeCalculator.curve("x^2+y^2=25", false), R.color.accent)) }
+                val before = graph().apply { layout(0, 0, 1000, 2000) }.save()
+                val after = graph().apply { restore(before); layout(0, 0, 2000, 1000) }.save()
+                require(before.contentEquals(after) && before[2] == before[3]) { after.joinToString() }
+            }
         }
         checkLargeText()
         check("tanh saturates") {
@@ -267,6 +316,28 @@ class SmokeInstrumentation : Instrumentation() {
             val everything = arrayOf("sum", "1", "()", "∞", "()", "abs", "sqrt", "x", "()", "()", "int", "0", "()", "1", "()", "x", "()")
             typed("¦", *everything, *Array(40) { "backspace" })
         }
+        check("a matrix is written entry by entry") {
+            val matrix = arrayOf("matrix2", "1", "()", "2", "()", "3", "()", "4", "()")
+            typed("\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix}^{-1}¦", *matrix, "^{-1}")
+            typed("\\begin{bmatrix}1&2\\\\3&¦\\end{bmatrix}", *matrix, "backspace")
+            typed("\\begin{bmatrix}1&¦\\\\&\\end{bmatrix}", *matrix, "backspace", "backspace", "backspace")
+            typed("¦", *matrix, *Array(6) { "backspace" })
+            typed("2¦", "2", "matrix3", "backspace")
+            typed("\\begin{bmatrix}(1+2)¦&\\\\&\\end{bmatrix}", "matrix2", "()", "1", "+", "2", "()")
+            typed("\\det(\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix})¦", "det", *matrix, "()")
+            require(NativeCalculator.calculate(type("det", *matrix, "()").text, false).text == "-2")
+            require(CalculatorInput.spoken(type(*matrix).text) == "[1, 2; 3, 4]") { CalculatorInput.spoken(type(*matrix).text) }
+            for (length in 1..matrix.size) {
+                val text = type(*matrix.take(length).toTypedArray()).text
+                require(NativeCalculator.draft(text).isNotEmpty()) { text }
+            }
+        }
+        check("arguments are filled one after another") {
+            typed("taylor(\\sin(x);0;5)¦", "taylor", "sin", "x", "()", "()", "0", "()", "5", "()")
+            typed("tangent((x+1)¦;)", "tangent", "()", "x", "+", "1", "()")
+            typed("factor((x+1)^2)¦", "factor", "()", "x", "+", "1", "()", "^2", "()")
+            require(NativeCalculator.calculate("taylor(\\sin(x);0;3)", false).text == "x-x^3/6")
+        }
         check("the editor types commands") {
             val sum = CalculatorInput.typed("Σ")
             require(sum.text == "\\sum_{n=}^{}" && sum.cursor == 8 && CalculatorInput.typed("|").text == "|") { sum.text }
@@ -279,6 +350,10 @@ class SmokeInstrumentation : Instrumentation() {
         }
         check("equations keep their sign key") {
             require(edit("x", CalculatorInput.EQUALS) == "x=" && edit("x=5", CalculatorInput.NEGATE) == "x=−5")
+        }
+        check("primes add up") {
+            typed("y''+y'¦", CalculatorInput.PRIME, CalculatorInput.PRIME, "+", CalculatorInput.PRIME)
+            typed("dsolve(y'¦)", "dsolve", CalculatorInput.PRIME)
         }
         check("sign key") {
             val negate = CalculatorInput.NEGATE
@@ -384,13 +459,21 @@ class SmokeInstrumentation : Instrumentation() {
                 require("sqrt" in script(formula, "document.getElementById('formula').dataset.latex"))
                 press(activity.window.decorView, "2", "7", "Calculate")
                 waitForState(formula, "sqrt[3] 27", "3")
-                press(activity.window.decorView, "Algebra and calculus", "Main functions")
+                press(activity.window.decorView, "Algebra and calculus", "Rewriting expressions", "Matrices, series and integers", "Complex numbers, equations and data", "Main functions")
             }
             check("an equation shows its roots") {
                 press(activity.window.decorView, "Clear all", "Alternate functions", "Algebra and calculus")
                 press(activity.window.decorView, "Insert x", "Insert equals sign", "4", "Calculate")
                 waitForState(formula, "x=4", "x=4")
-                press(activity.window.decorView, "Main functions")
+                press(activity.window.decorView, "Rewriting expressions", "Matrices, series and integers", "Complex numbers, equations and data", "Main functions")
+            }
+            check("a matrix is typeset with its result") {
+                press(activity.window.decorView, "Clear all", "Alternate functions", "Algebra and calculus", "Rewriting expressions", "Matrices, series and integers")
+                press(activity.window.decorView, "Insert 2 by 2 matrix", "1", "Parentheses", "2", "Parentheses", "3", "Parentheses", "4", "Parentheses")
+                press(activity.window.decorView, "Insert inverse", "Calculate")
+                val state = waitForState(formula, "[1, 2; 3, 4]^ -1", "[-2, 1; 3/2, -1/2]")
+                require(state.optDouble("answerRight") <= state.optDouble("viewport") + 1) { state.toString() }
+                press(activity.window.decorView, "Clear all", "Complex numbers, equations and data", "Main functions")
             }
             check("a long calculation leaves the screen free") {
                 press(activity.window.decorView, "Clear all")

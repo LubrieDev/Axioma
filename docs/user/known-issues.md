@@ -69,6 +69,8 @@ drew no curve.
 
 ## Documented precision and scope limits
 
+- Graphs do not find a relation that touches zero without changing sign, such as `sin(x)+cos(y)=2`,
+  unless it is a power, root or absolute value equal to zero, a single wave at its limit, or a conic. See [graphs](algebra.md#graphs).
 - Results keep 40 significant digits and show 30. Both are certain: the engine
   raises its working precision (up to 3200 digits) until the whole error
   interval rounds to the same digits. A value it cannot separate from zero at
@@ -79,12 +81,26 @@ drew no curve.
 - Input bounds: 2048 characters, 256 nodes, 48 levels. Radicands are factored
   only below 300 digits, products of sums expand to at most 32 terms, and an
   exact value holds at most 4000 nodes. Beyond these, the result is Too complex
-  or falls back to its decimal.
+  or falls back to its decimal. Sums and products add up to 2000 terms, fewer when
+  each term is long, as with one sum inside another.
+- Conditions on letters are solved for one of them when a single range tells them all. Those that
+  hold in several regions are written as they come out, such as `ab/(1−b) ≥ 0` for `|x−a| = bx`, and
+  so are those that no range describes. An equation whose conditions cannot be found, or that has more
+  solutions along a whole range of a letter, such as `|a|+|x| = a−x`, is Not supported.
+- An answer has a line for at most six special values of its letters. A value beyond those, or whose
+  solutions cannot be found, is excluded with `≠` in the general answer.
 - Exact rationalization handles denominators whose terms have rational squares,
   such as 1/(√5 − √3) or 1/(1 + √2 + √3). Denominators with cube roots stay as
   written.
-- Assignments, complex arithmetic, vectors/matrices, differential equations, the
-  general gamma function and step-by-step derivations are not implemented.
+- Matrices are limited to 6×6 and their powers to 100. An answer from `factor`, `divisors` or `totient` needs at most 40 digits with prime factors
+  that can be found quickly; otherwise it is Too complex.
+- Assignments, vector products and the general gamma function are not implemented. Neither are functions
+  given in pieces: `\begin{cases}` is a system, and rows of values with their conditions are an error.
+- With complex numbers, limits, areas, factorials and rounding are Not supported. `csolve` takes
+  polynomials and quotients of them.
+- [Differential equations](algebra.md#differential-equations) outside the listed kinds are Not supported.
+- Not everything has [steps](algebra.md#step-by-step): plain arithmetic, roots found by search and
+  trigonometric calculus in degrees do not.
 - Not supported in [algebra and calculus](algebra.md): primitives without an
   elementary form (e^(x²), sin(x)/x), though their areas are approximated;
   series with waves or roots of the index, such as Σsin(n)/n, and those that converge

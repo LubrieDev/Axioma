@@ -35,9 +35,10 @@ foreground color in both light and dark themes.
 | `chevron.svg` | `ic_chevron.xml` | A row that opens another page |
 | `keyboard.svg` | `ic_keyboard.xml` | Open the in-app expression keyboard |
 | `zoom_in.svg`, `zoom_out.svg`, `graph_reset.svg` | `ic_zoom_in.xml`… | View of the graph |
+| `table.svg`, `curve_add.svg` | `ic_table.xml`, `ic_curve_add.xml` | Table of values and a new curve in the graph |
 | `shift_on.svg`, `caps_lock.svg`, `done.svg` | `ic_shift_on.xml`… | Keyboard states and its confirm key |
-| `edit.svg`, `copy.svg`, `sum.svg`, `trace.svg`, `fraction.svg`, `function.svg`, `settings.svg` | `ic_edit.xml`… | Overflow menu: edit, copy as source, LaTeX, decimals or exact, graph, Settings |
-| `fraction.svg`, `sliders.svg`, `angle.svg`, `history.svg`, `palette.svg`, `vibrate.svg`, `sun.svg`, `book.svg`, `tag.svg` | `ic_sliders.xml`… | Rows of Settings |
+| `edit.svg`, `copy.svg`, `latex.svg`, `full_precision.svg`, `equals.svg`, `steps.svg`, `graph.svg`, `settings.svg` | `ic_edit.xml`… | Overflow menu: edit, copy as source, LaTeX, decimals or exact, step by step, graph, Settings |
+| `result_format.svg`, `decimal_places.svg`, `angle.svg`, `history.svg`, `palette.svg`, `globe.svg`, `vibrate.svg`, `screen_on.svg`, `book.svg`, `tag.svg` | `ic_result_format.xml`… | Rows of Settings |
 | `cursor_left.svg` | `android/ic_cursor_left.xml` | Move the source cursor left |
 | `cursor_right.svg` | `android/ic_cursor_right.xml` | Move the source cursor right |
 | `shift.svg` | `ic_shift.xml` | Toggle keyboard letter case |

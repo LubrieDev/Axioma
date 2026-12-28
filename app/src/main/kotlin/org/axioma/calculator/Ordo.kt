@@ -32,7 +32,7 @@ internal fun Context.sp(value: Float): Float =
 
 private val faces = HashMap<Int, Typeface>()
 
-/** Fluvent has no Greek yet, so π comes from the system font named by [fallback]. */
+/** Glyphs Fluvent lacks come from the system font named by [fallback]. */
 private fun Context.face(font: Int, fallback: String): Typeface = faces.getOrPut(font) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val family = FontFamily.Builder(Font.Builder(resources, font).build()).build()

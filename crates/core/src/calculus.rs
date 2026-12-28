@@ -442,34 +442,52 @@ fn half_of() -> Expr {
 }
 
 /// f(u)·u′ for some part u of the integrand.
+/// Whether the integral of `f` is one to know by heart.
+pub fn listed(f: &Expr, v: char) -> bool {
+    table(f, v).is_ok_and(|found| found.is_some())
+}
+
+/// A change of variable that makes the integral easier: u, the integrand
+/// in u, and the letter that stands for u in it.
+pub fn change(f: &Expr, v: char) -> Option<(Expr, Expr, char)> {
+    let w = hidden(0);
+    let found = parts(f, v);
+    let mut options = found.iter().filter_map(|u| Some((u.clone(), in_terms_of(f, u, v, 0)?, w)));
+    options.find(|(_, inner, _)| integral(inner, w, 1).is_some())
+}
+
+/// `f dv` as `g du`, where u is part of `f`.
+fn in_terms_of(f: &Expr, u: &Expr, v: char, depth: usize) -> Option<Expr> {
+    if matches!(u, Expr::Var(_)) || u == f {
+        return None;
+    }
+    let unknown = Expr::Var(hidden(depth));
+    let rest = cancelled(f, &derivative(u, v).ok()?, v).ok()?;
+    let mut inner = replace_kernel(&rest, u, &unknown).ok()?;
+    if inner.has(v) {
+        // sin²w = 1 − cos²w when the substitution is cos w, and the other way round.
+        if let Expr::Trig(function @ (Trig::Sin | Trig::Cos), x) = u {
+            let partner = Expr::Trig(if *function == Trig::Sin { Trig::Cos } else { Trig::Sin }, x.clone());
+            inner = even_powers(&inner, &partner, &unknown).unwrap_or(inner);
+        }
+    }
+    if inner.has(v) {
+        if let Some((a, b)) = linear(u, v) {
+            let old = div(sub(unknown, b).ok()?, a).ok()?;
+            inner = substitute(&inner, v, &old).ok()?;
+        }
+    }
+    let longer = inner.size() > f.size() * 2 + 8 || depth > 0 && linear(u, v).is_some() && inner.size() >= f.size();
+    (!inner.has(v) && !longer).then_some(inner)
+}
+
 fn by_substitution(f: &Expr, v: char, depth: usize) -> Option<Expr> {
     let w = hidden(depth);
     let unknown = Expr::Var(w);
     let found = parts(f, v);
     let back = |found: Expr, u: &Expr| substitute(&found, w, u).ok();
-    for u in found.iter().filter(|u| !matches!(u, Expr::Var(_)) && *u != f) {
-        let Ok(slope) = derivative(u, v) else { continue };
-        let Ok(rest) = cancelled(f, &slope, v) else { continue };
-        let Ok(mut inner) = replace_kernel(&rest, u, &unknown) else { continue };
-        if inner.has(v) {
-            // sin²w = 1 − cos²w when the substitution is cos w, and the other way round.
-            if let Expr::Trig(function @ (Trig::Sin | Trig::Cos), x) = u {
-                let partner = Expr::Trig(if *function == Trig::Sin { Trig::Cos } else { Trig::Sin }, x.clone());
-                inner = even_powers(&inner, &partner, &unknown).unwrap_or(inner);
-            }
-        }
-        if inner.has(v) {
-            if let Some((a, b)) = linear(u, v) {
-                let old = div(sub(unknown.clone(), b).ok()?, a).ok()?;
-                inner = substitute(&inner, v, &old).ok()?;
-            }
-        }
-        if inner.has(v) || inner.size() > f.size() * 2 + 8 {
-            continue;
-        }
-        if linear(u, v).is_some() && inner.size() >= f.size() && depth > 0 {
-            continue;
-        }
+    for u in &found {
+        let Some(inner) = in_terms_of(f, u, v, depth) else { continue };
         if let Some(found) = integral(&inner, w, depth + 1) {
             return back(found, u);
         }
@@ -532,7 +550,7 @@ fn even_powers(value: &Expr, partner: &Expr, unknown: &Expr) -> Result<Expr> {
 }
 
 /// Products of whole powers of sines and cosines as a sum of single waves.
-fn harmonics(f: &Expr, v: char) -> Option<Expr> {
+pub fn harmonics(f: &Expr, v: char) -> Option<Expr> {
     let items = match f {
         Expr::Mul(items) => items.clone(),
         other => vec![other.clone()],
@@ -578,30 +596,53 @@ fn harmonics(f: &Expr, v: char) -> Option<Expr> {
     add(terms).ok()
 }
 
+/// Whether an integral by parts should derive this factor.
+fn grows(item: &Expr) -> bool {
+    let core = match item {
+        Expr::Pow(base, e) if e.as_num().is_some_and(|q| q.is_integer() && q.is_positive()) => base,
+        other => other,
+    };
+    matches!(core, Expr::Ln(_) | Expr::Log(..) | Expr::Arc(..))
+}
+
+/// ∫u dg = u·g − ∫g du: u, g and what is left to integrate.
+pub fn split_by_parts(f: &Expr, v: char) -> Option<(Expr, Expr, Expr)> {
+    let items = if let Expr::Mul(items) = f { items.clone() } else { vec![f.clone()] };
+    if items.iter().any(grows) {
+        return parts_with_logarithms(&items, v, 0);
+    }
+    let (p, t): (Vec<Expr>, Vec<Expr>) = items.into_iter().partition(|item| polynomial(item, v).is_some());
+    if p.is_empty() || t.is_empty() {
+        return None;
+    }
+    let (u, dv) = (mul(p).ok()?, mul(t).ok()?);
+    let g = integral(&dv, v, 1)?;
+    let next = mul(vec![g.clone(), derivative(&u, v).ok()?]).ok()?;
+    Some((u, g, next))
+}
+
+fn parts_with_logarithms(items: &[Expr], v: char, depth: usize) -> Option<(Expr, Expr, Expr)> {
+    let (u, dv): (Vec<Expr>, Vec<Expr>) = items.iter().cloned().partition(grows);
+    let (u, dv) = (mul(u).ok()?, mul(dv).ok()?);
+    let g = integral(&dv, v, depth + 1)?;
+    let next = mul(vec![g.clone(), derivative(&u, v).ok()?]).ok()?;
+    let next = match fraction(&next, v) {
+        Some((top, bottom)) => {
+            div(from_poly(&top, &Expr::Var(v)).ok()?, from_poly(&bottom, &Expr::Var(v)).ok()?).ok()?
+        }
+        None => expand(&next).ok()?,
+    };
+    Some((u, g, next))
+}
+
 fn by_parts(f: &Expr, v: char, depth: usize) -> Option<Expr> {
     let items = match f {
         Expr::Mul(items) => items.clone(),
         other => vec![other.clone()],
     };
-    let grows = |item: &Expr| {
-        let core = match item {
-            Expr::Pow(base, e) if e.as_num().is_some_and(|q| q.is_integer() && q.is_positive()) => base,
-            other => other,
-        };
-        matches!(core, Expr::Ln(_) | Expr::Log(..) | Expr::Arc(..))
-    };
     // Logarithms and inverse functions become simpler when derived.
-    let (u, dv): (Vec<Expr>, Vec<Expr>) = items.iter().cloned().partition(grows);
-    if !u.is_empty() {
-        let (u, dv) = (mul(u).ok()?, mul(dv).ok()?);
-        let g = integral(&dv, v, depth + 1)?;
-        let next = mul(vec![g.clone(), derivative(&u, v).ok()?]).ok()?;
-        let next = match fraction(&next, v) {
-            Some((top, bottom)) => {
-                div(from_poly(&top, &Expr::Var(v)).ok()?, from_poly(&bottom, &Expr::Var(v)).ok()?).ok()?
-            }
-            None => expand(&next).ok()?,
-        };
+    if items.iter().any(grows) {
+        let (u, g, next) = parts_with_logarithms(&items, v, depth)?;
         return sub(mul(vec![u, g]).ok()?, integral(&next, v, depth + 1)?).ok();
     }
     if let Some(found) = damped_wave(&items, v) {

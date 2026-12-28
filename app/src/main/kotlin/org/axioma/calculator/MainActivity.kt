@@ -55,6 +55,7 @@ class MainActivity : Activity() {
     private lateinit var settings: CalculatorSettings
     private var expressionEditor: ExpressionEditor? = null
     private var settingsSheet: SettingsSheet? = null
+    private var stepsSheet: StepsSheet? = null
     private var last: CalculationResult? = null
     private var evaluationIssue: EvaluationException? = null
     private var degrees = false
@@ -460,20 +461,34 @@ class MainActivity : Activity() {
             listOf(
                 OrdoMenu.Item(R.drawable.ic_edit, R.string.edit_expression) { editExpression() },
                 OrdoMenu.Item(R.drawable.ic_copy, R.string.copy_expression, input.length() > 0) { copy(input.text.toString()) },
-                OrdoMenu.Item(R.drawable.ic_sum, R.string.copy_latex, latex.isNotEmpty()) { copy(latex) },
-                OrdoMenu.Item(R.drawable.ic_trace, R.string.copy_precise, result != null && result.precise.isNotEmpty()) { result?.let { copy(it.precise) } },
-                OrdoMenu.Item(R.drawable.ic_fraction, R.string.copy_exact, result != null && result.exact.isNotEmpty()) { result?.let { copy(it.exact) } },
-                if (BuildConfig.GRAPHING) OrdoMenu.Item(R.drawable.ic_function, R.string.graph, canGraph()) { showGraph() }
-                else OrdoMenu.Item(R.drawable.ic_function, R.string.graph, false, R.string.coming_soon) {},
+                OrdoMenu.Item(R.drawable.ic_latex, R.string.copy_latex, latex.isNotEmpty()) { copy(latex) },
+                OrdoMenu.Item(R.drawable.ic_full_precision, R.string.copy_precise, result != null && result.precise.isNotEmpty()) { result?.let { copy(it.precise) } },
+                OrdoMenu.Item(R.drawable.ic_equals, R.string.copy_exact, result != null && result.exact.isNotEmpty()) { result?.let { copy(it.exact) } },
+                OrdoMenu.Item(R.drawable.ic_steps, R.string.steps, hasSteps()) { showSteps() },
+                OrdoMenu.Item(R.drawable.ic_graph, R.string.graph, canGraph()) { showGraph() },
                 OrdoMenu.Item(R.drawable.ic_settings, R.string.settings) { showSettings() },
             ),
         )
     }
 
+    /** With nothing written the graph opens where it was left; when in doubt, it says itself what it cannot draw. */
     private fun canGraph(): Boolean {
         val source = input.text.toString()
+        val angle = degrees
+        if (source.isBlank()) return true
+        return EngineJob.within(150) { runCatching { NativeCalculator.curveParts(source, angle) }.isSuccess } ?: true
+    }
+
+    private fun hasSteps(): Boolean {
+        val source = input.text.toString()
+        val (angle, exact, places) = Triple(degrees, exactResults, digits)
         if (source.isBlank()) return false
-        return NativeCalculator.curve(source, degrees)?.use { true } ?: false
+        return EngineJob.within(150) { runCatching { NativeCalculator.steps(source, angle, exact, places) }.isSuccess } ?: true
+    }
+
+    private fun showSteps() {
+        if (stepsSheet?.isShowing == true) return
+        stepsSheet = StepsSheet(this, glyphs, input.text.toString(), degrees, exactResults, digits, ::copy).also { it.show() }
     }
 
     private fun showGraph() = startActivity(
@@ -584,6 +599,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         expressionEditor?.dismiss()
         settingsSheet?.dismiss()
+        stepsSheet?.dismiss()
         handler.removeCallbacks(preview)
         waiting = null
         job?.cancel()

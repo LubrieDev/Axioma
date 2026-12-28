@@ -42,14 +42,31 @@ class EngineJob(
         null
     }
 
-    private companion object {
+    companion object {
         /** As much as the main thread has: the engine recurses, and other threads get far less. */
-        const val STACK_BYTES = 8L * 1024 * 1024
-        val MAIN = Handler(Looper.getMainLooper())
+        private const val STACK_BYTES = 8L * 1024 * 1024
+        private val MAIN = Handler(Looper.getMainLooper())
 
         // Two, so that an abandoned long calculation does not hold back the next one.
-        val ENGINE = ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, LinkedBlockingQueue()) { work ->
+        private val ENGINE = ThreadPoolExecutor(2, 2, 10, TimeUnit.SECONDS, LinkedBlockingQueue()) { work ->
             Thread(null, work, "axioma-engine", STACK_BYTES).apply { isDaemon = true }
         }.apply { allowCoreThreadTimeOut(true) }
+
+        /** Any other work for the engine; the answer comes back on the main thread. */
+        fun <T> run(work: () -> T, done: (Result<T>) -> Unit) = ENGINE.execute {
+            val result = runCatching(work)
+            MAIN.post { done(result) }
+        }
+
+        /** The answer if it is ready within this time, or null. */
+        fun <T> within(millis: Long, work: () -> T): T? {
+            val task = FutureTask(work)
+            ENGINE.execute(task)
+            return try {
+                task.get(millis, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                null
+            }
+        }
     }
 }

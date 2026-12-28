@@ -4,7 +4,10 @@
 
 use crate::expr::{Arc, Expr, Trig, is_monomial, split_coefficient};
 use crate::num::{Nat, Rational};
-use crate::syntax::{Bracket, Constant, absolute, applied, bracketed, juxtaposed, letter_latex, names_letter};
+use crate::syntax::{
+    Bracket, Constant, absolute, applied, bracketed, juxtaposed, letter_latex, letter_text, names_letter,
+    reads_as_product,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Style {
@@ -81,7 +84,7 @@ fn write(expr: &Expr, style: Style) -> String {
         Expr::Const(Constant::Pi) => if style == Style::Latex { "\\pi" } else { "π" }.into(),
         Expr::Const(Constant::E) => "e".into(),
         Expr::Var(name) if style == Style::Latex => letter_latex(*name),
-        Expr::Var(name) => name.to_string(),
+        Expr::Var(name) => letter_text(*name),
         Expr::Add(terms) => sum(terms, style),
         Expr::Mul(_) => product(expr, style),
         Expr::Pow(base, exponent) => match exponent.as_num().filter(|q| q.is_negative()) {
@@ -123,6 +126,11 @@ fn write(expr: &Expr, style: Style) -> String {
 
 /// A sum of monomials over a common denominator: (√6 − √2)/4, (1 + π)/2.
 fn common_fraction(terms: &[Expr], style: Style) -> Option<String> {
+    // x + π/4 is a shifted angle, and (4x + π)/4 hides it.
+    let shift = |term: &Expr| split_coefficient(term).1 == Expr::Const(Constant::Pi);
+    if terms.iter().any(shift) && terms.iter().any(|t| t.has_unknowns() && split_coefficient(t).0.is_integer()) {
+        return None;
+    }
     // Other terms join only when they already share the denominator.
     let below = |term: &Expr| split_coefficient(term).0.denominator().clone();
     if !terms.iter().all(is_monomial) && terms.iter().any(|term| below(term) != below(&terms[0])) {
@@ -230,17 +238,17 @@ fn signed_terms(terms: &[Expr], style: Style) -> Vec<String> {
     }
     let mut pieces = Vec::with_capacity(order.len());
     for (index, term) in order.into_iter().enumerate() {
-        let (coefficient, rest) = split_coefficient(term);
-        let piece = if coefficient.is_negative() {
-            format!("-{}", product_of(&coefficient.neg(), &rest, style))
-        } else if index > 0 {
-            format!("+{}", write(term, style))
-        } else {
-            write(term, style)
-        };
-        pieces.push(piece);
+        pieces.push(signed_term(term, index == 0, style));
     }
     pieces
+}
+
+fn signed_term(term: &Expr, first: bool, style: Style) -> String {
+    let (coefficient, rest) = split_coefficient(term);
+    if coefficient.is_negative() {
+        return format!("-{}", product_of(&coefficient.neg(), &rest, style));
+    }
+    format!("{}{}", if first { "" } else { "+" }, write(term, style))
 }
 
 /// About how many characters a LaTeX fragment shows.
@@ -264,17 +272,18 @@ pub fn visible_width(latex: &str) -> usize {
     width
 }
 
-/// The display form of an exact value. A sum too wide for one line breaks
-/// between terms into right-aligned lines, each continuation opening with
-/// its operator, so that every term stays readable.
-pub fn display_latex(expr: &Expr) -> String {
-    let single = latex(expr);
-    let Expr::Add(terms) = expr else { return single };
-    if visible_width(&single) <= DIGITS_PER_LINE || common_fraction(terms, Style::Latex).is_some() {
-        return single;
-    }
+/// A matrix of one column. MathJax leaves an empty strip in a `bmatrix` of one column
+/// inside an array without side margins, but not in this one.
+pub fn column(rows: &str) -> String {
+    format!("\\left[\\begin{{array}}{{@{{}}c@{{}}}}{rows}\\end{{array}}\\right]")
+}
+
+/// Pieces one after another, in several lines when they are too wide for one.
+pub fn wrapped(pieces: Vec<String>, separator: &str) -> String {
     let mut lines: Vec<(String, usize)> = Vec::new();
-    for piece in signed_terms(terms, Style::Latex) {
+    let last = pieces.len().saturating_sub(1);
+    for (index, piece) in pieces.into_iter().enumerate() {
+        let piece = if index < last { piece + separator } else { piece };
         let width = visible_width(&piece);
         match lines.last_mut() {
             Some((line, used)) if *used + width <= DIGITS_PER_LINE => {
@@ -287,7 +296,31 @@ pub fn display_latex(expr: &Expr) -> String {
         }
     }
     let lines: Vec<String> = lines.into_iter().map(|(line, _)| line).collect();
-    format!("\\begin{{array}}{{@{{}}r@{{}}}}{}\\end{{array}}", lines.join("\\\\"))
+    if let [line] = &lines[..] {
+        return line.clone();
+    }
+    let align = if separator.is_empty() { 'r' } else { 'l' };
+    format!("\\begin{{array}}{{@{{}}{align}@{{}}}}{}\\end{{array}}", lines.join("\\\\"))
+}
+
+/// The terms of a sum in the order given, each with its sign, and the whole as text.
+pub fn in_order(terms: &[Expr]) -> (Vec<String>, String) {
+    let signed = |style: Style| -> Vec<String> {
+        terms.iter().enumerate().map(|(index, term)| signed_term(term, index == 0, style)).collect()
+    };
+    (signed(Style::Latex), signed(Style::Text).concat())
+}
+
+/// The display form of an exact value. A sum too wide for one line breaks
+/// between terms into right-aligned lines, each continuation opening with
+/// its operator, so that every term stays readable.
+pub fn display_latex(expr: &Expr) -> String {
+    let single = latex(expr);
+    let Expr::Add(terms) = expr else { return single };
+    if visible_width(&single) <= DIGITS_PER_LINE || common_fraction(terms, Style::Latex).is_some() {
+        return single;
+    }
+    wrapped(signed_terms(terms, Style::Latex), "")
 }
 
 fn product_of(coefficient: &Rational, rest: &Expr, style: Style) -> String {
@@ -306,11 +339,29 @@ fn product_of(coefficient: &Rational, rest: &Expr, style: Style) -> String {
 /// merge digits: 2·3^π, but 2π√3.
 fn join(parts: &[String], style: Style) -> String {
     let mut out = String::new();
-    for part in parts {
-        // x·e^x and t·an(…) must not run together into other names.
+    let last = parts.len().saturating_sub(1);
+    let closed: Vec<String> = parts
+        .iter()
+        .enumerate()
+        .map(|(index, part)| if index < last && style == Style::Latex { closed(part) } else { part.clone() })
+        .collect();
+    // Letters at the end of the text written so far.
+    let mut run = String::new();
+    for (index, part) in closed.iter().enumerate() {
+        let name: String = part.chars().take_while(char::is_ascii_alphabetic).collect();
+        let next = part[name.len()..].chars().next().or_else(|| closed.get(index + 1)?.chars().next());
+        // a·b is ab, but p·i, x·sin(x) and t·an must not run together into other names.
         let merges = style == Style::Text
-            && out.ends_with(|c: char| c.is_ascii_alphabetic())
-            && part.starts_with(|c: char| c.is_ascii_alphabetic());
+            && !run.is_empty()
+            && !name.is_empty()
+            && (name.len() > 1 || !reads_as_product(&format!("{run}{name}"), next));
+        run = if name.len() != 1 || part.len() > 1 {
+            String::new()
+        } else if merges {
+            name
+        } else {
+            run + &name
+        };
         if merges {
             out.push('·');
         }
@@ -325,6 +376,21 @@ fn join(parts: &[String], style: Style) -> String {
         }
     }
     out
+}
+
+/// ln(2) for ln 2, which would take in what follows it.
+fn closed(part: &str) -> String {
+    let names = ["\\ln", "\\log", "\\sin", "\\cos", "\\tan", "\\arcsin", "\\arccos", "\\arctan"];
+    let Some(name) = names.into_iter().find(|name| part.starts_with(name)) else { return part.to_owned() };
+    let mut end = name.len();
+    if part[end..].starts_with("^{") {
+        end += part[end..].find('}').expect("the end of an exponent") + 1;
+    }
+    let argument = part[end..].trim_start();
+    if argument.contains(['(', '|']) || part[end..].starts_with('_') {
+        return part.to_owned();
+    }
+    applied(&part[..end], argument)
 }
 
 fn factor(expr: &Expr, style: Style) -> String {
@@ -397,7 +463,8 @@ fn product(expr: &Expr, style: Style) -> String {
         Style::Latex => format!("{sign}\\frac{{{top_text}}}{{{bottom_text}}}"),
         Style::Text => {
             let wrapped = lone_bottom && matches!(denominator[0], Expr::Add(_));
-            let simple = wrapped || bottom.len() == 1 && !bottom_text.contains(['/', '+', '-']);
+            let product = denominator.first().is_some_and(|item| matches!(item, Expr::Mul(_)));
+            let simple = wrapped || bottom.len() == 1 && !product && !bottom_text.contains(['/', '+', '-']);
             if simple { format!("{sign}{top_text}/{bottom_text}") } else { format!("{sign}{top_text}/({bottom_text})") }
         }
     }
@@ -439,7 +506,7 @@ fn power(base: &Expr, exponent: &Expr, style: Style) -> String {
     }
     match style {
         Style::Latex => {
-            let base_latex = write(base, style);
+            let base_latex = shifted(base, style).unwrap_or_else(|| write(base, style));
             let base_latex = if needs_brackets(base) { bracketed(&base_latex, Bracket::Round) } else { base_latex };
             format!("{base_latex}^{{{}}}", write(exponent, style))
         }
@@ -456,8 +523,16 @@ fn power(base: &Expr, exponent: &Expr, style: Style) -> String {
     }
 }
 
+/// x − 3/4 below a square, which shows the shift that (4x − 3)/4 hides.
+fn shifted(base: &Expr, style: Style) -> Option<String> {
+    let Expr::Add(terms) = base else { return None };
+    let whole = |term: &&Expr| split_coefficient(term).0.is_integer();
+    let plain = terms.iter().filter(|term| term.has_unknowns()).any(|term| whole(&term));
+    plain.then(|| sum_terms(terms, style))
+}
+
 fn base_text(base: &Expr) -> String {
-    let written = text(base);
+    let written = shifted(base, Style::Text).unwrap_or_else(|| text(base));
     if needs_brackets(base) { format!("({written})") } else { written }
 }
 

@@ -17,17 +17,22 @@ The engine moves to Rust and the interface to Kotlin, in phases:
    functions, and the scientific keypad. Done.
 4. Algebra and calculus, adapted from LMath: unknowns, factoring, equations,
    inequalities, systems, derivatives, integrals, limits and series. Done.
-5. Function graphs. The tracer (`trace.rs`) and the screen (`GraphActivity`) work, but
-   are unfinished: release builds show the entry dimmed. Several curves at
-   once, implicit curves and a table of values are missing.
+5. Graphs of functions, equations and inequalities in x and y, several at once,
+   with their notable points, intersections and a table of values. Done.
+6. Matrices, Taylor polynomials, tangents, number theory and continued fractions,
+   adapted from LMath 3.0. Done.
+7. Complex numbers, conics, statistics and regression, differential equations, step-by-step
+   work, and letters with sliders in graphs, adapted from LMath 3.0.1. Done.
+8. Trigonometric identities, partial fractions, completed squares, and logarithms and waves
+   split or joined. Done.
 
 MathJax stays as the renderer: Axioma shows real LaTeX.
 
 ## Later
 
-Complex numbers, vectors and matrices, differential equations, the gamma
-function, assignments, and step-by-step work with explicit intermediate
-expressions, rule names and preconditions.
+Implicit derivatives, sequences, matrix decompositions, vectors, functions in pieces, the gamma
+function and assignments. Steps for what has none yet, such as arithmetic
+with fractions and radicals.
 
 ## Presentation and distribution
 

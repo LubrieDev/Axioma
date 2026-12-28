@@ -27,7 +27,8 @@ Tall display content can scroll vertically.
 - The mode button switches between the basic and the scientific keypad. The
   scientific one compresses the basic keys to make room for four rows of functions,
   so the display stays where it is. ⇆ turns the page: roots, inverse and
-  hyperbolic functions, factorial and powers; then unknowns, equations and calculus.
+  hyperbolic functions, factorial and powers; then unknowns, equations and calculus; then
+  partial fractions, squares, logarithms and sines; then matrices, series and integers; and then complex numbers, differential equations, conics and data.
 - The bin clears the calculation and ⌫ deletes; holding ⌫ repeats. Deleting takes
   a whole function name at once.
 - `1/x` inverts a finished result; while typing it starts a fraction, `1÷`. `+/−`
@@ -41,8 +42,8 @@ Tall display content can scroll vertically.
 - History takes the place of the keypad and lists the latest 50 calculations. Selecting an entry restores its angle
   mode and reevaluates using the current result format.
 - The overflow menu contains editing, copying and Settings. Settings has the
-  result format, digits, angle unit, theme and [other choices](results-and-settings.md). **Graph** is dimmed in
-  published versions until it is finished.
+  result format, digits, angle unit, theme and [other choices](results-and-settings.md). **Graph** draws
+  what is on the display; see [graphs](algebra.md#graphs).
 
 The interface follows system light/dark themes and font scaling, with
 the author's Design system. Keys, the source editor and the interface use Fluvent Sans Serif;

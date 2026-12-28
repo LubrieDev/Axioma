@@ -56,8 +56,10 @@ Formulas can be pasted from a note as they are, `$…$` included:
 - `{a \over b}`, and `n 2^n` without a sign between the letter and the power.
 - `\begin{cases} … \\ … \end{cases}` for systems, `\operatorname{lcm}`, and spacing
   commands, which are ignored.
+- `bmatrix`, `pmatrix`, `vmatrix`, `matrix`, `smallmatrix` and `array`, `A^T` and `\det`: see
+  [matrices](algebra.md#matrices).
 
-This is a subset, not a complete LaTeX parser: `\pm`, vectors and matrices are not read. `x^23` is x²³, where LaTeX would need `x^{23}`.
+This is a subset, not a complete LaTeX parser: `\pm` and `\vec` are not read. `x^23` is x²³, where LaTeX would need `x^{23}`.
 
 Indexed roots such as `\sqrt[3]{27}` are read with their index, and
 `27^(1/3)` is the same value: both give 3. Odd roots of negative numbers are

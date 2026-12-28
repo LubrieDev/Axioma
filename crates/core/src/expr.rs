@@ -174,6 +174,19 @@ pub fn known_positive(expr: &Expr) -> bool {
     }
 }
 
+/// Like `known_positive`, for a value that may be zero.
+pub fn never_negative(expr: &Expr) -> bool {
+    match expr {
+        Expr::Abs(_) => true,
+        Expr::Pow(base, exponent) => {
+            let even = |q: &Rational| q.denominator().is_even() || q.is_integer() && q.numerator().is_even();
+            exponent.as_num().is_some_and(even) || never_negative(base)
+        }
+        Expr::Mul(items) | Expr::Add(items) => items.iter().all(never_negative),
+        _ => known_positive(expr),
+    }
+}
+
 fn known_nonzero(expr: &Expr) -> bool {
     match expr {
         // Canonical logarithms of numbers have arguments other than 1.
@@ -1010,7 +1023,14 @@ pub fn in_degrees(expr: &Expr) -> Result<Expr> {
         Expr::Mul(items) => mul(all(items)?),
         Expr::Pow(base, exponent) => pow(in_degrees(base)?, in_degrees(exponent)?),
         Expr::Trig(function, argument) => {
-            let degrees = mul(vec![in_degrees(argument)?, int(180), pow(pi(), int(-1))?])?;
+            let scale = mul(vec![int(180), pow(pi(), int(-1))?])?;
+            // Term by term, so that πx/180 + π/6 reads x + 30.
+            let degrees = match in_degrees(argument)? {
+                Expr::Add(items) => {
+                    add(items.into_iter().map(|item| mul(vec![item, scale.clone()])).collect::<Result<_>>()?)?
+                }
+                other => mul(vec![other, scale])?,
+            };
             Ok(Expr::Trig(*function, Box::new(degrees)))
         }
         Expr::Arc(function, argument) => mul(vec![Expr::Arc(*function, boxed(argument)?), frac(1, 180), pi()]),
@@ -1296,7 +1316,10 @@ fn lower_node(node: &Node, degrees: bool) -> Result<Expr> {
         Node::Degrees(inner) if degrees => go(inner),
         Node::Degrees(inner) => mul(vec![go(inner)?, frac(1, 180), Expr::Const(Constant::Pi)]),
         Node::Call { .. } => crate::operate::value(node, degrees),
-        Node::Infinity | Node::Compare(..) | Node::Chain(..) | Node::System(_) => Err(EvaluationError::NotSupported),
+        Node::Imaginary | Node::Infinity | Node::Compare(..) | Node::Chain(..) | Node::System(_) => {
+            Err(EvaluationError::NotSupported)
+        }
+        Node::Matrix { .. } | Node::Transpose(_) => Err(EvaluationError::NotSupported),
         Node::Group(inner, _) | Node::Open(inner, _) | Node::Plus(inner) => go(inner),
         Node::Hole => Err(EvaluationError::syntax(0, crate::SyntaxIssue::Unfinished)),
         Node::Negate(inner) => neg(go(inner)?),
@@ -1319,6 +1342,9 @@ fn lower_node(node: &Node, degrees: bool) -> Result<Expr> {
         Node::Factorial(inner) => factorial(go(inner)?, 1),
         Node::DoubleFactorial(inner) => factorial(go(inner)?, 2),
         Node::Apply(function, argument) => {
+            if let Some(determinant) = crate::matrix::bars(node, degrees) {
+                return determinant;
+            }
             let argument = go(argument)?;
             let angle = |argument: Expr| {
                 if degrees { mul(vec![argument, frac(1, 180), Expr::Const(Constant::Pi)]) } else { Ok(argument) }
