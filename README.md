@@ -7,12 +7,9 @@ radicals, and offline LaTeX rendering. Kotlin uses the Android SDK, the
 [Design](https://github.com/LubrieDev/Design) system and Fluvent Sans Serif;
 MathJax 4.1.3 typesets notation without evaluating mathematics.
 
-**Version 0.2.0.** The engine was rewritten in Rust and closes the five defect groups
-of 0.1.0. Read the [release notes](docs/releases/0.2.0.md) and the
+**Version 0.3.0** adds graphs, matrices, complex numbers, differential equations and
+step-by-step work. Read the [release notes](docs/releases/0.3.0.md) and the
 [known issues and limitations](docs/user/known-issues.md).
-
-The pictures show the `main` branch. Its graphs, step-by-step work, matrices and
-differential equations are not in 0.2.0; they will be in the next version.
 
 <br><br><br><br><br><br><br><br>
 

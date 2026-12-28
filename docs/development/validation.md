@@ -1,5 +1,22 @@
 # Android compatibility and mathematical validation
 
+## Version 0.3.0: 2026-12-27
+
+The instrumentation suite ran on debug x86_64 builds, on emulators:
+
+| Android | WebView | Result |
+| --- | --- | --- |
+| 8.0 (API 26) | 58.0.3029.125 installed, not usable | 90 passed, 0 failed |
+| 9 (API 28) | 66.0.3359.158 | 90 passed, 0 failed |
+| API 37 | Current | 100 passed, 0 failed |
+
+The ten checks that read the MathJax page are skipped where it cannot run. The suite expects
+English: below Android 13, a language saved in the application's own settings makes the
+keyboard checks fail, so clear its data first. 32-bit packages were not run.
+
+On API 37, a signed x86_64 package built from this source updated the published 0.2.0 in place
+and kept its history, theme and angle unit. Its graph and step-by-step screens opened.
+
 ## Version 0.2.0: 2026-12-22
 
 The instrumentation suite ran on debug x86_64 builds, on emulators:

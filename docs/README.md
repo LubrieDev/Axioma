@@ -1,6 +1,6 @@
 # Axioma documentation
 
-These guides describe version 0.2.0. See its [release notes](releases/0.2.0.md).
+These guides describe version 0.3.0. See its [release notes](releases/0.3.0.md).
 
 ## Calculator documentation
 

@@ -29,7 +29,7 @@ $previous = $null
 $variantLower = $Variant.ToLowerInvariant()
 $isRelease = $Variant -eq 'Release'
 $applicationId = 'org.axioma.calculator' + $(if ($isRelease) { '' } else { '.debug' })
-$versionName = if ($isRelease) { '0.2.0' } else { '0.2.0-dev' }
+$versionName = if ($isRelease) { '0.3.0' } else { '0.3.0-dev' }
 $manifest = [ordered]@{
     schema_version = 1; generator = 'axioma-android-matrix'; started_utc = [DateTime]::UtcNow.ToString('o')
     status = 'running'; configuration = [ordered]@{
@@ -49,7 +49,7 @@ $manifest = [ordered]@{
     generated_files = @(); managed_files = @(); preserved_releases = @()
 }
 function Get-AppRelativePath([string]$Id) {
-    if ($isRelease) { return "release/0.2.0/Axioma-0.2.0-$Id.apk" }
+    if ($isRelease) { return "release/0.3.0/Axioma-0.3.0-$Id.apk" }
     return "$Id/Axioma-$Id.apk"
 }
 function Get-BuildId([string]$Id) {

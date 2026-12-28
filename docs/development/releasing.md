@@ -4,8 +4,8 @@
 macOS with the tools from [setup](setup.md), and never commits, tags or uploads. The
 `Release` workflow runs it on GitHub and publishes the result.
 Release builds use `org.axioma.calculator`; debug builds keep
-`org.axioma.calculator.debug` and `0.2.0-dev`. Version 0.2.0 has versionCode 5; 0.1.0
-had 4.
+`org.axioma.calculator.debug` and `0.3.0-dev`. Version 0.3.0 has versionCode 6; 0.2.0
+had 5.
 
 ## The signing key
 
@@ -38,7 +38,7 @@ update it in place; the [release notes](../releases/0.2.0.md) say so.
 3. Push the tag, with a `v`:
 
 ```bash
-git tag v0.2.0 && git push origin v0.2.0
+git tag v0.3.0 && git push origin v0.3.0
 ```
 
 `.github/workflows/release.yml` checks that the tag matches the version, runs
@@ -79,15 +79,15 @@ The older `scripts/build-release.ps1` does the same on Windows through the
 
 ## Public folder
 
-The canonical production assets are under `artifacts/android/release/0.2.0/`:
+The canonical production assets are under `artifacts/android/release/0.3.0/`:
 
 ```text
-Axioma-0.2.0-arm64-v8a.apk
-Axioma-0.2.0-armeabi-v7a.apk
-Axioma-0.2.0-x86_64.apk
-Axioma-0.2.0-x86.apk
-Axioma-0.2.0-universal.apk
-Axioma-0.2.0-source.zip
+Axioma-0.3.0-arm64-v8a.apk
+Axioma-0.3.0-armeabi-v7a.apk
+Axioma-0.3.0-x86_64.apk
+Axioma-0.3.0-x86.apk
+Axioma-0.3.0-universal.apk
+Axioma-0.3.0-source.zip
 SHA256SUMS.txt
 README.md
 COMPATIBILITY.md
@@ -108,7 +108,7 @@ central build manifest also remain outside it. The packager verifies all five
 application hashes and the signing certificate before writing notes/checksums.
 Completed versioned packages are frozen outside disposable matrix cleanup. Their
 file hashes remain in central release metadata, and later debug runs preserve
-the folder. A second release invocation refuses to overwrite a completed 0.2.0
+the folder. A second release invocation refuses to overwrite a completed 0.3.0
 package; archive it explicitly before replacing an unpublished attempt, or prepare
 a new version. Private signing material is always reused and never archived away
 as disposable build output.
