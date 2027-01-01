@@ -41,7 +41,7 @@ class CalculatorKeypad(
     var scientific = false
         private set
 
-    /** Which page of functions is up: main, alternate, algebra, rewriting, matrices or complex numbers. */
+    /** Which page of functions is up: main, alternate, algebra, rewriting, matrices, complex numbers, geometry or curves. */
     var page = 0
         private set
 
@@ -332,12 +332,12 @@ class CalculatorKeypad(
             Key("ex", "e^", R.string.exponential, 1..1), Key("x2", "^2", R.string.square, 1..1), Key("xy", "^", R.string.power, 1..1), negate,
         )
 
-        // Fluvent has no ∛, and the fallback glyph does not match its √.
+        // The 3 of ∛ is too small at this size, and would not match the y beside it.
         val ALTERNATE = listOf(
             swap, angle, Key("3√", "cbrt", R.string.cube_root, 0..0), Key("y√", CalculatorInput.ROOT, R.string.indexed_root, 0..0),
             Key("sin−1", "arcsin", R.string.inverse_sine, 3..4), Key("cos−1", "arccos", R.string.inverse_cosine, 3..4),
             Key("tan−1", "arctan", R.string.inverse_tangent, 3..4), Key("n!", "!", R.string.factorial),
-            Key("10x", "10^", R.string.power_of_ten, 2..2), Key("2x", "2^", R.string.power_of_two, 1..1),
+            Key("10x", "10^", R.string.power_of_ten, 2..2), Key("°′″", CalculatorInput.ANGLE, R.string.angle_parts),
             Key("log2", "log2", R.string.binary_logarithm, 3..3, lowered = true), Key("x3", "^3", R.string.cube, 1..1),
             Key("sinh", "sinh"), Key("cosh", "cosh"), Key("tanh", "tanh"), negate,
         )
@@ -380,9 +380,49 @@ class CalculatorKeypad(
             Key("expreg", "expreg", R.string.exponential_regression), negate,
         )
 
-        val PAGES = listOf(FUNCTIONS, ALTERNATE, ALGEBRA, REWRITING, MATRICES, COMPLEX)
+        val GEOMETRY = listOf(
+            swap, Key("°′″", CalculatorInput.ANGLE, R.string.angle_parts), Key(";", ";", R.string.semicolon),
+            Key("tri", "triangle", R.string.triangle),
+            Key("u·v", "dot", R.string.dot_product), Key("u×v", "cross", R.string.cross_product),
+            Key("‖u‖", "norm", R.string.vector_norm), Key("p(λ)", "charpoly", R.string.characteristic_polynomial),
+            Key("diag", "diag", R.string.diagonalization), Key("ker", "nullspace", R.string.null_space),
+            Key("Bin=", "binompdf", R.string.binomial_chance), Key("Bin≤", "binomcdf", R.string.binomial_cumulative),
+            Key("N(a;b)", "normalcdf", R.string.normal_area), Key("N−1", "invnorm", R.string.normal_point, 1..2),
+            Key("Q1–3", "quartiles", R.string.quartiles), negate,
+        )
+
+        val CURVES = listOf(
+            swap, Key("x", "x"), Key("y", "y"), Key(";", ";", R.string.semicolon),
+            Key("t", "t"), Key("θ", "θ"), Key("n", "n"), Key("π", "π"),
+            Key("r=", "polar-curve", R.string.polar_curve), Key("(x;y)", "curve", R.string.path_curve),
+            Key("arc", "arclength", R.string.arc_length), Key("∇", "grad", R.string.gradient),
+            Key("∂/∂y", "partial-y", R.string.partial_y), Key("seq", "seq", R.string.sequence),
+            Key("dy/dx", "implicit", R.string.implicit_derivative), negate,
+        )
+
+        val INFERENCE = listOf(
+            swap, Key("x", "x"), Key(";", ";", R.string.semicolon), Key("{ f", "piecewise", R.string.piecewise),
+            Key("f(a)", "eval", R.string.value_at), Key("<", "<", R.string.less_than),
+            Key("≥", "≥", R.string.greater_or_equal), Key("T(a;b)", "tcdf", R.string.student_area),
+            Key("z int", "zinterval", R.string.z_interval), Key("t int", "tinterval", R.string.t_interval),
+            Key("p int", "propinterval", R.string.proportion_interval), Key("T−1", "invt", R.string.student_point, 1..2),
+            Key("z test", "ztest", R.string.z_test), Key("t test", "ttest", R.string.t_test),
+            Key("p test", "proptest", R.string.proportion_test), negate,
+        )
+
+        val STORAGE = listOf(
+            swap, Key("→a", CalculatorInput.STORE, R.string.store_in_letter), Key("a", "a"), Key("b", "b"),
+            Key(";", ";", R.string.semicolon), Key("x", "x"), Key("y", "y"), Key("t", "t"),
+            Key("x′ y′", "system", R.string.differential_system), Key("LU", "lu", R.string.lu_decomposition),
+            Key("QR", "qr", R.string.qr_decomposition), Key("Jordan", "jordan", R.string.jordan_form),
+            Key("Γ", "gamma", R.string.gamma_function), Key("sin reg", "sinreg", R.string.sinusoidal_regression),
+            Key("log reg", "logisticreg", R.string.logistic_regression), negate,
+        )
+
+        val PAGES = listOf(FUNCTIONS, ALTERNATE, ALGEBRA, REWRITING, MATRICES, COMPLEX, GEOMETRY, CURVES, INFERENCE, STORAGE)
         val NEXT_PAGE = listOf(
-            R.string.alternate_functions, R.string.algebra_functions, R.string.rewriting_functions, R.string.matrix_functions, R.string.complex_functions, R.string.main_functions,
+            R.string.alternate_functions, R.string.algebra_functions, R.string.rewriting_functions, R.string.matrix_functions, R.string.complex_functions, R.string.geometry_functions,
+            R.string.curve_functions, R.string.inference_functions, R.string.storage_functions, R.string.main_functions,
         )
     }
 }

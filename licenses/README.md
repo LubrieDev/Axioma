@@ -7,8 +7,8 @@
   components for binary distributions.
 - MathJax/font licenses stay beside their pinned files under
   `app/src/main/assets/renderer/vendor/`.
-- `Fluvent-OFL.txt` is the SIL Open Font License of Fluvent Sans Serif, the
-  interface font in `app/src/main/res/font/`.
+- `Fluvent-OFL.txt` is the SIL Open Font License of Fluvent Sans Serif 1.110,
+  the interface font in `app/src/main/res/font/`.
 - The Wrapper license stays in `gradle/wrapper/LICENSE`.
 
 These files retain upstream wording and terms. See

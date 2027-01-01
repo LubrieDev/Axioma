@@ -25,14 +25,19 @@ The engine moves to Rust and the interface to Kotlin, in phases:
    work, and letters with sliders in graphs, adapted from LMath 3.0.1. Done.
 8. Trigonometric identities, partial fractions, completed squares, and logarithms and waves
    split or joined. Done.
+9. From the exercises of school and first-year textbooks: angles in degrees, minutes and seconds,
+   proportions, triangles, probabilities, intervals and tests, vectors, polar and parametric
+   graphs, gradients, arc lengths, sequences, functions by pieces and equations of third order. Done.
+10. Steps for the topics of 9, implicit derivatives, and derivatives, equations and arithmetic of
+   functions by pieces. Done.
+11. Values kept in letters, systems of two differential equations, LU, QR and Jordan, the gamma
+   function, and sinusoidal and logistic regression. Done.
 
 MathJax stays as the renderer: Axioma shows real LaTeX.
 
 ## Later
 
-Implicit derivatives, sequences, matrix decompositions, vectors, functions in pieces, the gamma
-function and assignments. Steps for what has none yet, such as arithmetic
-with fractions and radicals.
+Steps for what has none yet, such as arithmetic with fractions and radicals.
 
 ## Presentation and distribution
 

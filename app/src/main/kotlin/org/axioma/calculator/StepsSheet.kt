@@ -15,13 +15,13 @@ import org.axioma.engine.Step
 class StepsSheet(
     private val activity: Activity,
     private val glyphs: MathGlyphs,
-    source: String, degrees: Boolean, exact: Boolean, digits: Int,
+    source: String, degrees: Boolean, exact: Boolean, digits: Int, stored: Map<String, String>,
     copy: (String) -> Unit,
 ) : OrdoModal(activity, R.drawable.ic_copy, R.string.steps_copy) {
     init {
         title.setText(R.string.steps)
         message(R.string.calculating)
-        EngineJob.run({ NativeCalculator.steps(source, degrees, exact, digits) }) { result ->
+        EngineJob.run({ NativeCalculator.steps(source, degrees, exact, digits, stored) }) { result ->
             if (activity.isDestroyed) return@run
             val steps = result.getOrNull() ?: return@run message(R.string.steps_none)
             list(steps)
@@ -70,7 +70,7 @@ class StepsSheet(
                 setPadding(edge, 0, edge, activity.px(6f))
             },
         )
-        val spoken = CalculatorInput.spoken(step.latex)
+        val spoken = PlainMath.of(activity.worded(step.latex))
         val formula = MathView(activity, glyphs, step.latex, spoken, activity.getColor(R.color.text), atStart = true).apply {
             setMathSize(18f)
             room = contentWidth - 2 * activity.px(16f) - 2 * edge
@@ -149,6 +149,37 @@ class StepsSheet(
             Rule.PARTICULAR_SOLUTION -> R.string.rule_particular_solution
             Rule.GENERAL_SOLUTION -> R.string.rule_general_solution
             Rule.INITIAL_CONDITIONS -> R.string.rule_initial_conditions
+            Rule.ANGLE_SUM -> R.string.rule_angle_sum
+            Rule.COSINE_RULE -> R.string.rule_cosine_rule
+            Rule.SINE_RULE -> R.string.rule_sine_rule
+            Rule.AREA -> R.string.rule_area
+            Rule.NO_TRIANGLE -> R.string.rule_no_triangle
+            Rule.FORMULA -> R.string.rule_formula
+            Rule.STANDARDISE -> R.string.rule_standardise
+            Rule.NORMAL_CURVE -> R.string.rule_normal_curve
+            Rule.CRITICAL_VALUE -> R.string.rule_critical_value
+            Rule.FREEDOM -> R.string.rule_freedom
+            Rule.STANDARD_ERROR -> R.string.rule_standard_error
+            Rule.MARGIN -> R.string.rule_margin
+            Rule.HYPOTHESIS -> R.string.rule_hypothesis
+            Rule.STATISTIC -> R.string.rule_statistic
+            Rule.P_VALUE -> R.string.rule_p_value
+            Rule.IN_ORDER -> R.string.rule_in_order
+            Rule.MEDIAN -> R.string.rule_median
+            Rule.LOWER_HALF -> R.string.rule_lower_half
+            Rule.UPPER_HALF -> R.string.rule_upper_half
+            Rule.PARTIAL_DERIVATIVE -> R.string.rule_partial_derivative
+            Rule.EIGENVECTORS -> R.string.rule_eigenvectors
+            Rule.BOTH_SIDES -> R.string.rule_both_sides
+            Rule.EACH_PIECE -> R.string.rule_each_piece
+            Rule.CONTINUITY -> R.string.rule_continuity
+            Rule.SLOPES_FROM_EACH_SIDE -> R.string.rule_slopes_from_each_side
+            Rule.FROM_EACH_SIDE -> R.string.rule_from_each_side
+            Rule.SPLIT_INTEGRAL -> R.string.rule_split_integral
+            Rule.GRAM_SCHMIDT -> R.string.rule_gram_schmidt
+            Rule.JORDAN_CHAINS -> R.string.rule_jordan_chains
+            Rule.ELIMINATION -> R.string.rule_elimination
+            Rule.LEAST_SQUARES -> R.string.rule_least_squares
         }
     }
 }

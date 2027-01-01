@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Ordinary differential equations of first and second order in y.
+//! Ordinary differential equations of first to third order in y.
 //! Adapted from LMath's `diferenciales`. Every solution is put back in its
 //! equation before it is shown.
 
@@ -16,9 +16,11 @@ use crate::num::Rational;
 use crate::real::estimate;
 use crate::solve::{Zeros, zeros};
 use crate::steps::{Rule, Step};
-use crate::syntax::{Constant, FIRST, Node, ONE, Operation, Relation, SECOND, TWO};
+use crate::syntax::{ACROSS, Constant, FIRST, Node, ONE, Operation, Relation, SECOND, THIRD, THREE, TWO};
 use crate::{Calculation, EvaluationError, Notice, print};
 use std::cmp::Ordering;
+
+mod couple;
 
 type Result<T> = std::result::Result<T, EvaluationError>;
 
@@ -37,11 +39,11 @@ fn constant() -> Expr {
     Expr::Var(CONSTANT)
 }
 
-/// An equation in x, y, y′ and y″ whose left side equals zero.
+/// An equation in x, y and its derivatives whose left side equals zero.
 struct Problem {
     x: char,
     whole: Expr,
-    second: bool,
+    order: usize,
     /// x₀, the order of the derivative and its value there.
     conditions: Vec<(Expr, usize, Expr)>,
 }
@@ -56,7 +58,7 @@ pub enum Solution {
 }
 
 pub fn is_differential(node: &Node) -> bool {
-    matches!(node, Node::Variable(FIRST | SECOND))
+    matches!(node, Node::Variable(FIRST | SECOND | THIRD | ACROSS))
         || matches!(node, Node::Call { operation: Operation::DifferentialSolve, .. })
         || node.children().into_iter().any(is_differential)
 }
@@ -67,35 +69,28 @@ fn condition(node: &Node, degrees: bool) -> Option<(Expr, usize, Expr)> {
     let Node::Multiply(name, place, _) = left.ungrouped() else { return None };
     let Node::Variable(name) = **name else { return None };
     let order = ['y', FIRST, SECOND].iter().position(|other| *other == name)?;
-    if order == 2
-        || !matches!(**place, Node::Group(..))
-        || !place.variables().is_empty()
-        || !right.variables().is_empty()
-    {
+    if !matches!(**place, Node::Group(..)) || !place.variables().is_empty() || !right.variables().is_empty() {
         return None;
     }
     Some((lower(place, degrees).ok()?, order, lower(right, degrees).ok()?))
 }
 
+/// The equations and their conditions, one by one.
+fn parts(node: &Node) -> Vec<&Node> {
+    match node.ungrouped() {
+        Node::Call { operation: Operation::DifferentialSolve, arguments, .. } => {
+            arguments.iter().flat_map(parts).collect()
+        }
+        Node::System(items) => items.iter().collect(),
+        other => vec![other],
+    }
+}
+
 impl Problem {
     fn read(node: &Node, degrees: bool) -> Result<Problem> {
-        let parts: Vec<&Node> = match node.ungrouped() {
-            Node::Call { operation: Operation::DifferentialSolve, arguments, .. } => {
-                let mut parts = Vec::new();
-                for argument in arguments {
-                    match argument.ungrouped() {
-                        Node::System(items) => parts.extend(items),
-                        other => parts.push(other),
-                    }
-                }
-                parts
-            }
-            Node::System(items) => items.iter().collect(),
-            other => vec![other],
-        };
         let mut equation = None;
         let mut conditions = Vec::new();
-        for part in parts {
+        for part in parts(node) {
             if let Some(found) = condition(part, degrees) {
                 conditions.push(found);
             } else if equation.replace(part).is_some() {
@@ -106,18 +101,16 @@ impl Problem {
             return Err(FAILED);
         };
         let whole = sub(lower(left, degrees)?, lower(right, degrees)?)?;
-        let second = whole.has(SECOND);
-        if !second && !whole.has(FIRST) {
-            return Err(FAILED);
-        }
+        let order = [FIRST, SECOND, THIRD].iter().rposition(|name| whole.has(*name)).ok_or(FAILED)? + 1;
         let x = if whole.has('t') && !whole.has('x') { 't' } else { 'x' };
-        if whole.has(CONSTANT) || conditions.len() > if second { 2 } else { 1 } {
+        // Either no condition, or as many as the order asks for.
+        if whole.has(CONSTANT) || !conditions.is_empty() && conditions.len() != order {
             return Err(FAILED);
         }
-        if conditions.iter().any(|(_, order, _)| !second && *order == 1) || second && conditions.len() == 1 {
+        if conditions.iter().any(|(_, derived, _)| *derived >= order) {
             return Err(FAILED);
         }
-        Ok(Problem { x, whole, second, conditions })
+        Ok(Problem { x, whole, order, conditions })
     }
 }
 
@@ -771,10 +764,91 @@ impl Solver {
             return Ok(family);
         }
         let particular = match euler {
-            None => self.undetermined(&p, &q, &g).or_else(|_| self.varied(&first, &other, &g))?,
+            None => {
+                self.undetermined(&[q.clone(), p.clone(), int(1)], &g).or_else(|_| self.varied(&first, &other, &g))?
+            }
             Some(_) => self.varied(&first, &other, &g)?,
         };
         let particular = tidy(&particular);
+        self.note(Rule::ParticularSolution, format!("y_{{p}}={}", print::latex(&particular)));
+        add(vec![family, particular])
+    }
+
+    /// Linear with constant coefficients, when the characteristic cubic has a
+    /// rational root to divide out.
+    fn third(&mut self, whole: &Expr) -> Result<Expr> {
+        let (lead, rest) = linear(whole, THIRD).ok_or(FAILED)?;
+        let (second, rest) = split_linear(&rest, SECOND)?;
+        let (slope, rest) = split_linear(&rest, FIRST)?;
+        let (level, free) = split_linear(&rest, 'y')?;
+        let lead = lead.as_num().ok_or(FAILED)?.clone();
+        let over = |part: &Expr| -> Result<Rational> { part.as_num().ok_or(FAILED)?.div(&lead).ok_or(FAILED) };
+        let (a, b, c) = (over(&second)?, over(&slope)?, over(&level)?);
+        let g = simplified(&div(neg(free)?, Expr::Num(lead.clone()))?);
+        if [FIRST, SECOND, THIRD, 'y'].iter().any(|name| g.has(*name)) {
+            return Err(FAILED);
+        }
+        let number = |q: &Rational| Expr::Num(q.clone());
+        let r = Expr::Var('r');
+        let characteristic = add(vec![
+            pow(r.clone(), int(3))?,
+            mul(vec![number(&a), pow(r.clone(), int(2))?])?,
+            mul(vec![number(&b), r])?,
+            number(&c),
+        ])?;
+        let Some(Zeros::At(found)) = zeros(&characteristic, 'r', 0) else { return Err(FAILED) };
+        let root = found.iter().find_map(|root| root.value.as_num().filter(|_| root.exact)).ok_or(FAILED)?.clone();
+        // Divided by (r − root) the cubic leaves r² + m r + n.
+        let m = a.add(&root);
+        let n = b.add(&root.mul(&m));
+        let inside = m.mul(&m).sub(&Rational::from_i64(4).mul(&n));
+        let middle = Rational::fraction(-1, 2).mul(&m);
+        let apart = simplified(&mul(vec![
+            half(),
+            sqrt(Expr::Num(if inside.is_negative() { inside.neg() } else { inside.clone() }))?,
+        ])?);
+        let grow = |rate: &Expr| exp(mul(vec![rate.clone(), self.x()])?);
+        let show = |value: &Expr| print::latex(&simplified(value));
+        let first = number(&root);
+        let mut basis = vec![grow(&first)?];
+        let mut roots = vec![show(&first)];
+        // A root met again brings one more power of x.
+        let again = |basis: &[Expr], rate: &Expr| -> Result<Expr> {
+            let base = grow(rate)?;
+            let mut power = 0;
+            let mut next = base.clone();
+            while basis.contains(&next) {
+                power += 1;
+                next = mul(vec![pow(self.x(), int(power))?, base.clone()])?;
+            }
+            Ok(next)
+        };
+        if inside.is_negative() {
+            let base = grow(&number(&middle))?;
+            for wave in [Trig::Cos, Trig::Sin] {
+                basis.push(mul(vec![base.clone(), trig(wave, mul(vec![apart.clone(), self.x()])?)?])?);
+            }
+            let pair = if middle.is_zero() { String::new() } else { show(&number(&middle)) };
+            let turned = if apart == int(1) { "i".to_owned() } else { format!("{}\\,i", show(&apart)) };
+            roots.push(format!("{pair}\\pm {turned}"));
+        } else {
+            for rate in [add(vec![number(&middle), apart.clone()])?, sub(number(&middle), apart.clone())?] {
+                let next = again(&basis, &rate)?;
+                basis.push(next);
+                roots.push(show(&rate));
+            }
+        }
+        self.note(
+            Rule::CharacteristicEquation,
+            format!("{}=0,\\quad r={}", print::latex(&characteristic), roots.join(",\\;")),
+        );
+        let terms = [ONE, TWO, THREE].into_iter().zip(&basis);
+        let family = add(terms.map(|(name, one)| mul(vec![Expr::Var(name), one.clone()])).collect::<Result<_>>()?)?;
+        self.note(Rule::HomogeneousSolution, format!("y_{{h}}={}", print::latex(&family)));
+        if g.is_zero() {
+            return Ok(family);
+        }
+        let particular = tidy(&self.undetermined(&[number(&c), number(&b), number(&a), int(1)], &g)?);
         self.note(Rule::ParticularSolution, format!("y_{{p}}={}", print::latex(&particular)));
         add(vec![family, particular])
     }
@@ -794,9 +868,12 @@ impl Solver {
     }
 
     /// A combination of g, its derivatives and their products by x.
-    fn undetermined(&self, p: &Expr, q: &Expr, g: &Expr) -> Result<Expr> {
+    /// The coefficients go from that of y to that of the highest derivative.
+    fn undetermined(&self, coefficients: &[Expr], g: &Expr) -> Result<Expr> {
         let x = self.x;
-        let (Some(_), Some(_)) = (p.as_num(), q.as_num()) else { return Err(FAILED) };
+        if coefficients.iter().any(|one| one.as_num().is_none()) {
+            return Err(FAILED);
+        }
         let split = |value: &Expr| -> Result<Vec<(Rational, Expr)>> {
             Ok(match expand(value)? {
                 value if value.is_zero() => Vec::new(),
@@ -824,7 +901,7 @@ impl Solver {
             }
         }
         let mut all = shapes.clone();
-        for power in 1..=2 {
+        for power in 1..coefficients.len() as i64 {
             for shape in &shapes {
                 let raised = split_coefficient(&expand(&mul(vec![shape.clone(), pow(self.x(), int(power))?])?)?).1;
                 if !all.contains(&raised) {
@@ -836,12 +913,15 @@ impl Solver {
         for count in [shapes.len(), all.len()] {
             let used = &all[..count];
             let images = used.iter().map(|shape| {
-                let slope = derivative(shape, x)?;
-                split(&add(vec![
-                    derivative(&slope, x)?,
-                    mul(vec![p.clone(), slope])?,
-                    mul(vec![q.clone(), shape.clone()])?,
-                ])?)
+                let mut derived = shape.clone();
+                let mut sum = Vec::new();
+                for (order, coefficient) in coefficients.iter().enumerate() {
+                    if order > 0 {
+                        derived = derivative(&derived, x)?;
+                    }
+                    sum.push(mul(vec![coefficient.clone(), derived.clone()])?);
+                }
+                split(&add(sum)?)
             });
             let images: Vec<Vec<(Rational, Expr)>> = images.collect::<Result<_>>()?;
             let mut rows: Vec<Expr> = target.iter().map(|(_, shape)| shape.clone()).collect();
@@ -932,7 +1012,7 @@ fn in_product(value: &Expr) -> String {
 /// y″ + 2y′ + y, with the highest derivative first.
 fn ordered(value: &Expr) -> String {
     let Expr::Add(items) = value else { return print::latex(value) };
-    let order = |item: &Expr| [SECOND, FIRST, 'y'].iter().position(|name| item.has(*name)).unwrap_or(3);
+    let order = |item: &Expr| [THIRD, SECOND, FIRST, 'y'].iter().position(|name| item.has(*name)).unwrap_or(4);
     let mut items = items.clone();
     items.sort_by_key(order);
     let mut out = String::new();
@@ -1035,8 +1115,12 @@ fn vanishes_along(parts: &[Expr], x: char) -> bool {
 fn remains(whole: &Expr, x: char, value: &Expr) -> Result<Vec<Expr>> {
     let slope = derivative(value, x)?;
     let mut put = substitute(whole, 'y', value)?;
-    if whole.has(SECOND) {
-        put = substitute(&put, SECOND, &derivative(&slope, x)?)?;
+    if whole.has(SECOND) || whole.has(THIRD) {
+        let bend = derivative(&slope, x)?;
+        if whole.has(THIRD) {
+            put = substitute(&put, THIRD, &derivative(&bend, x)?)?;
+        }
+        put = substitute(&put, SECOND, &bend)?;
     }
     put = substitute(&put, FIRST, &slope)?;
     Ok(if let Expr::Add(items) = put { items } else { vec![put] })
@@ -1242,6 +1326,42 @@ fn both_constants(family: &Expr, x: char, conditions: &[(Expr, usize, Expr)]) ->
     Ok(Some(tidy(&expand(&found).unwrap_or(found))))
 }
 
+/// C₁, C₂ and C₃ from three conditions, by Cramer's rule.
+fn three_constants(family: &Expr, x: char, conditions: &[(Expr, usize, Expr)]) -> Result<Vec<Expr>> {
+    let mut rows = Vec::new();
+    for (place, order, value) in conditions {
+        let mut there = family.clone();
+        for _ in 0..*order {
+            there = derivative(&there, x)?;
+        }
+        let there = expand(&substitute(&there, x, place)?)?;
+        let (a, rest) = split_linear(&there, ONE)?;
+        let (b, rest) = split_linear(&rest, TWO)?;
+        let (c, rest) = split_linear(&rest, THREE)?;
+        rows.push([a, b, c, sub(value.clone(), rest)?]);
+    }
+    let determinant = |columns: [usize; 3]| -> Result<Expr> {
+        let mut terms = Vec::new();
+        for (order, sign) in
+            [([0, 1, 2], 1), ([1, 2, 0], 1), ([2, 0, 1], 1), ([0, 2, 1], -1), ([2, 1, 0], -1), ([1, 0, 2], -1)]
+        {
+            let factors = (0..3).map(|row| rows[row][columns[order[row]]].clone());
+            terms.push(mul([int(sign)].into_iter().chain(factors).collect())?);
+        }
+        Ok(simplified(&expand(&add(terms)?)?))
+    };
+    let whole = determinant([0, 1, 2])?;
+    if whole.is_zero() {
+        return Err(FAILED);
+    }
+    let mut found = family.clone();
+    for (name, columns) in [(ONE, [3, 1, 2]), (TWO, [0, 3, 2]), (THREE, [0, 1, 3])] {
+        let constant = simplified(&div(determinant(columns)?, whole.clone())?);
+        found = substitute(&found, name, &constant)?;
+    }
+    Ok(vec![tidy(&expand(&found).unwrap_or(found))])
+}
+
 pub struct Solved {
     pub solutions: Vec<Solution>,
     pub trail: Vec<Step>,
@@ -1253,8 +1373,11 @@ pub fn solve(node: &Node, degrees: bool) -> Result<Solved> {
     let problem = Problem::read(node, degrees)?;
     let x = problem.x;
     let mut solver = Solver { x, trail: Vec::new() };
-    if problem.second {
-        let family = solver.second(&problem.whole)?;
+    if problem.order > 1 {
+        let family = match problem.order {
+            2 => solver.second(&problem.whole)?,
+            _ => solver.third(&problem.whole)?,
+        };
         let family = Solution::Explicit(family);
         let Solution::Explicit(value) = &family else { return Err(FAILED) };
         if !checks(&problem.whole, x, value) {
@@ -1264,7 +1387,10 @@ pub fn solve(node: &Node, degrees: bool) -> Result<Solved> {
         if problem.conditions.is_empty() {
             return Ok(Solved { solutions: vec![family], trail: solver.trail, settled: false });
         }
-        let solutions = both_constants(value, x, &problem.conditions)?;
+        let solutions = match problem.order {
+            2 => both_constants(value, x, &problem.conditions)?.into_iter().collect(),
+            _ => three_constants(value, x, &problem.conditions)?,
+        };
         let solutions: Vec<Solution> = solutions.into_iter().map(Solution::Explicit).collect();
         solver.note(Rule::InitialConditions, written(&solutions, true).0.join(",\\;"));
         let settled = !solutions.iter().any(|one| matches!(one, Solution::Explicit(value) if has_constant(value)));
@@ -1343,7 +1469,7 @@ pub fn solve(node: &Node, degrees: bool) -> Result<Solved> {
 }
 
 fn has_constant(value: &Expr) -> bool {
-    [CONSTANT, ONE, TWO].iter().any(|name| value.has(*name))
+    [CONSTANT, ONE, TWO, THREE].iter().any(|name| value.has(*name))
 }
 
 fn slope_of(whole: &Expr) -> Result<(Expr, Expr)> {
@@ -1379,7 +1505,15 @@ fn written(solutions: &[Solution], settled: bool) -> (Vec<String>, Vec<String>) 
     solutions.iter().map(each).unzip()
 }
 
+/// The working, step by step.
+pub fn trail(node: &Node, degrees: bool) -> Result<Vec<Step>> {
+    Ok(if couple::is_couple(node) { couple::solve(node, degrees)?.trail } else { solve(node, degrees)?.trail })
+}
+
 pub fn build(node: &Node, degrees: bool) -> Result<Calculation> {
+    if couple::is_couple(node) {
+        return couple::build(node, degrees);
+    }
     let solved = solve(node, degrees)?;
     if solved.solutions.is_empty() {
         return Ok(result("y\\in\\varnothing".into(), "y∈∅".into(), String::new(), true, Notice::NoSolution));

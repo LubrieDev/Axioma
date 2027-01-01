@@ -34,7 +34,7 @@ object MathText {
                         }
                         tex.append(' ')
                     }
-                    "sin", "cos", "tan", "ln", "exp", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh" ->
+                    "sin", "cos", "tan", "ln", "exp", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "coth" ->
                         tex.append('\\').append(name).append(' ')
                     "pi" -> tex.append("\\pi ")
                     "sqrt", "abs", "root" -> tex.append("\\operatorname{").append(name).append('}')

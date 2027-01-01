@@ -15,10 +15,11 @@ class EngineJob(
     private val degrees: Boolean,
     private val exact: Boolean,
     private val digits: Int,
+    private val stored: Map<String, String>,
     private val onDone: (EngineJob) -> Unit,
 ) {
     private val task = object : FutureTask<Result<CalculationResult>>({
-        runCatching { NativeCalculator.calculateMode(source, degrees, exact, digits) }
+        runCatching { NativeCalculator.calculateMode(source, degrees, exact, digits, stored) }
     }) {
         override fun done() {
             if (!isCancelled) MAIN.post { onDone(this@EngineJob) }
@@ -32,8 +33,8 @@ class EngineJob(
         task.cancel(false)
     }
 
-    fun answers(source: String, degrees: Boolean, exact: Boolean, digits: Int) =
-        !task.isCancelled && this.source == source && this.degrees == degrees && this.exact == exact && this.digits == digits
+    fun answers(source: String, degrees: Boolean, exact: Boolean, digits: Int, stored: Map<String, String>) =
+        !task.isCancelled && this.source == source && this.degrees == degrees && this.exact == exact && this.digits == digits && this.stored == stored
 
     /** The outcome if it is ready within this time. */
     fun await(millis: Long): Result<CalculationResult>? = try {

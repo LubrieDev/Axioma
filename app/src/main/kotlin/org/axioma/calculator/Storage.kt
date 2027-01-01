@@ -59,6 +59,15 @@ class CalculatorSettings(private val context: Context) {
         }
         set(value) = preferences.edit().putString("letters", JSONObject(value).toString()).apply()
 
+    /** Values kept with `5→a`, in calculator syntax. */
+    var stored: Map<String, String>
+        get() = try {
+            JSONObject(preferences.getString("stored", "{}")!!).let { saved -> saved.keys().asSequence().associateWith { saved.getString(it) } }
+        } catch (_: JSONException) {
+            emptyMap()
+        }
+        set(value) = preferences.edit().putString("stored", JSONObject(value).toString()).apply()
+
     enum class Theme { SYSTEM, LIGHT, DARK }
 
     companion object {

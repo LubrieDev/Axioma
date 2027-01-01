@@ -5,8 +5,9 @@
 
 use crate::expr::{self, Arc, Expr, Trig};
 use crate::num::Rational;
+use crate::operate;
 use crate::poly::to_f64;
-use crate::syntax::{Constant, Function, Node};
+use crate::syntax::{Constant, Function, Node, Operation};
 use std::f64::consts::{E, PI};
 
 #[derive(Clone, Debug)]
@@ -23,6 +24,33 @@ pub enum Real {
     Power(Box<Real>, Box<Real>),
     Function(Function, Box<Real>),
     Log(Box<Real>, Box<Real>),
+    Gamma(Box<Real>),
+}
+
+/// Γ(x) by the approximation of Lanczos, and by reflection to the left of 1/2.
+pub fn gamma(x: f64) -> f64 {
+    const G: f64 = 7.0;
+    const TERMS: [f64; 8] = [
+        676.520_368_121_885_1,
+        -1_259.139_216_722_402_8,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
+        12.507_343_278_686_905,
+        -0.138_571_095_265_720_12,
+        9.984_369_578_019_572e-6,
+        1.505_632_735_149_311_6e-7,
+    ];
+    if x < 0.5 {
+        // The sine of the distance to a whole number, which π·x would blur.
+        let (near, sign) = (x.round(), if x.round().rem_euclid(2.0) == 0.0 { 1.0 } else { -1.0 });
+        return if x == near { f64::NAN } else { PI / (sign * (PI * (x - near)).sin() * gamma(1.0 - x)) };
+    }
+    let x = x - 1.0;
+    let sum = TERMS.iter().enumerate().fold(0.999_999_999_999_809_9, |sum, (i, c)| sum + c / (x + i as f64 + 1.0));
+    let top = x + G + 0.5;
+    // In two halves, since the power alone overflows before the value does.
+    let half = top.powf((x + 0.5) / 2.0);
+    (2.0 * PI).sqrt() * half * (-top).exp() * half * sum
 }
 
 fn step(x: f64, function: Function) -> f64 {
@@ -57,6 +85,12 @@ fn apply(function: Function, x: f64) -> f64 {
         Function::Sinh => x.sinh(),
         Function::Cosh => x.cosh(),
         Function::Tanh => x.tanh(),
+        Function::Coth => inverse(x.tanh()),
+        Function::Sech => inverse(x.cosh()),
+        Function::Csch => inverse(x.sinh()),
+        Function::Arcoth => inverse(x).atanh(),
+        Function::Arsech => inverse(x).acosh(),
+        Function::Arcsch => inverse(x).asinh(),
         Function::Arsinh => x.asinh(),
         Function::Arcosh => x.acosh(),
         Function::Artanh => x.atanh(),
@@ -112,6 +146,7 @@ impl Real {
                 if a == 0.0 && b <= 0.0 { f64::NAN } else { a.powf(b) }
             }
             Real::Function(function, argument) => apply(*function, argument.at_point(x, y)),
+            Real::Gamma(argument) => gamma(argument.at_point(x, y)),
             Real::Log(base, argument) => {
                 let (base, argument) = (base.at_point(x, y), argument.at_point(x, y));
                 if base <= 0.0 || base == 1.0 || argument <= 0.0 { f64::NAN } else { argument.ln() / base.ln() }
@@ -134,7 +169,9 @@ impl Real {
         let boxed = |node: &Node| go(node).map(Box::new);
         let minus = |value: Real| Real::Product(vec![Real::Constant(-1.0), value]);
         if node.variables().is_empty() {
-            return Real::of_letters(&expr::lower(node, degrees).ok()?, letters);
+            if let Ok(value) = expr::lower(node, degrees) {
+                return Real::of_letters(&value, letters);
+            }
         }
         Some(match node {
             Node::Variable(name) if *name == letters.0 => Real::Unknown,
@@ -176,6 +213,12 @@ impl Real {
                     _ => Real::Function(*function, Box::new(argument)),
                 }
             }
+            Node::Call { operation: Operation::Gamma, arguments, .. } => Real::Gamma(boxed(&arguments[0])?),
+            Node::Factorial(inner) => Real::Gamma(Box::new(Real::Sum(vec![go(inner)?, Real::Constant(1.0)]))),
+            Node::Call { .. } if node.free_variables().is_empty() => match operate::outcome(node, degrees).ok()? {
+                operate::Outcome::Decimal(value) => Real::Constant(value),
+                _ => return None,
+            },
             // A derivative or a primitive is drawn from its symbolic result.
             Node::Call { .. } => Real::of_letters(&expr::lower(node, degrees).ok()?, letters)?,
             _ => return None,
@@ -233,7 +276,7 @@ impl Real {
             Real::Other => on == Axis::Y,
             Real::Sum(items) | Real::Product(items) => items.iter().any(|item| item.depends(on)),
             Real::Quotient(a, b) | Real::Power(a, b) | Real::Log(a, b) => a.depends(on) || b.depends(on),
-            Real::RationalPower(a, ..) | Real::Function(_, a) => a.depends(on),
+            Real::RationalPower(a, ..) | Real::Function(_, a) | Real::Gamma(a) => a.depends(on),
         }
     }
 

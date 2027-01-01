@@ -23,6 +23,8 @@ pub enum SyntaxIssue {
     Unexpected,
     UnexpectedElement,
     UnexpectedSemicolon,
+    /// x and y take no value: `5→x`.
+    AxisLetter,
     MissingOperator,
     MissingOperand,
     MissingBraces,
@@ -82,6 +84,7 @@ fn describe(issue: SyntaxIssue, token: &str) -> String {
         IncompleteCommand => "Incomplete command",
         ApproximationSign => "Remove the approximation sign",
         UppercaseE => "Write the constant e in lower case",
+        AxisLetter => "x and y stay free for functions and equations",
         UnexpectedSemicolon => "A semicolon only separates arguments or the equations of a system",
         UnexpectedElement => "Unexpected element",
         MissingOperator => "Missing operator between numbers",

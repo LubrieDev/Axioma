@@ -56,12 +56,16 @@ class MainActivity : Activity() {
     private var expressionEditor: ExpressionEditor? = null
     private var settingsSheet: SettingsSheet? = null
     private var stepsSheet: StepsSheet? = null
+    private var lettersSheet: LettersSheet? = null
     private var last: CalculationResult? = null
     private var evaluationIssue: EvaluationException? = null
     private var degrees = false
     private var completed = false
     private var exactResults = true
     private var digits = 30
+
+    /** What the letters are worth in the calculation on the screen: `2a→a` must not double again when it is redrawn. */
+    private var stored: Map<String, String> = emptyMap()
     private var latex = ""
     private var resultText = ""
     private var finalResult = false
@@ -93,6 +97,7 @@ class MainActivity : Activity() {
         degrees = state?.getBoolean("degrees") ?: settings.degrees
         exactResults = settings.exactResults
         digits = settings.digits
+        stored = settings.stored
         window.setSoftInputMode(
             WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN,
         )
@@ -148,6 +153,7 @@ class MainActivity : Activity() {
                 completed = false
                 waiting = null
                 last = null
+                stored = settings.stored
                 evaluationIssue = null
                 latex = ""
                 resultText = ""
@@ -162,6 +168,7 @@ class MainActivity : Activity() {
         input.setSelection(input.length())
         if (state?.getBoolean("completed") == true) {
             handler.removeCallbacks(preview)
+            state.getBundle("stored")?.let { saved -> stored = saved.keySet().associateWith { saved.getString(it).orEmpty() } }
             calculate(record = false)
         }
         state?.getBundle("source_editor_state")?.let {
@@ -306,9 +313,9 @@ class MainActivity : Activity() {
 
     /** Short calculations end here; long ones leave the screen free and finish in [settle]. */
     private fun evaluate(source: String, purpose: Purpose) {
-        val current = job?.takeIf { it.answers(source, degrees, exactResults, digits) } ?: run {
+        val current = job?.takeIf { it.answers(source, degrees, exactResults, digits, stored) } ?: run {
             job?.cancel()
-            EngineJob(source, degrees, exactResults, digits) { done ->
+            EngineJob(source, degrees, exactResults, digits, stored) { done ->
                 if (done === job) done.await(0)?.let(::settle)
             }.also {
                 job = it
@@ -334,6 +341,7 @@ class MainActivity : Activity() {
             evaluationIssue = null
             completed = final
             hideError()
+            if (purpose == Purpose.RECORD) store(value)
             showResult(value.text, final)
             if (purpose == Purpose.RECORD && settings.keepHistory) history.record(input.text.toString(), value, degrees)
         }.onFailure { failure ->
@@ -345,6 +353,13 @@ class MainActivity : Activity() {
                 else -> throw failure
             }
         }
+    }
+
+    private fun store(result: CalculationResult) {
+        val letter = result.letter ?: return
+        settings.stored += letter to result.value
+        // The graph starts from the same value.
+        result.precise.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { settings.letters += letter to it }
     }
 
     private fun clearResult() {
@@ -367,6 +382,7 @@ class MainActivity : Activity() {
             return showIssue(issue, true)
         }
         evaluationIssue = null
+        if (record) stored = settings.stored
         evaluate(source, if (record) Purpose.RECORD else Purpose.ANSWER)
     }
 
@@ -408,11 +424,12 @@ class MainActivity : Activity() {
         val issue = evaluationIssue
         val result = last
         val remark = when {
-            waiting == Purpose.ANSWER || waiting == Purpose.RECORD -> R.string.calculating
-            else -> result?.note()?.takeIf { finalResult && issue == null && resultText.isNotEmpty() }
+            waiting == Purpose.ANSWER || waiting == Purpose.RECORD -> getString(R.string.calculating)
+            result != null && finalResult && issue == null && resultText.isNotEmpty() -> remarks(result)
+            else -> ""
         }
-        note.text = remark?.let(::getString) ?: ""
-        note.visibility = if (remark == null) View.GONE else View.VISIBLE
+        note.text = remark
+        note.visibility = if (remark.isEmpty()) View.GONE else View.VISIBLE
         val answer = when {
             issue != null -> "\\text{" + getString(issue.status.label) + "}"
             result != null && resultText.isNotEmpty() -> result.latex
@@ -431,6 +448,14 @@ class MainActivity : Activity() {
             ),
         )
     }
+
+    /** What to know about a result: its notice, the values it took from letters and the letter that keeps it. */
+    private fun remarks(result: CalculationResult): String = buildList {
+        result.note()?.let { add(getString(it)) }
+        result.used.forEach { add("$it = ${LettersSheet.brief(stored[it].orEmpty())}") }
+        // A calculation chosen from the history is only looked at: its letter may hold something else by now.
+        result.letter?.takeIf { settings.stored[it] == result.value }?.let { add(getString(R.string.stored_in, it)) }
+    }.joinToString(" · ")
 
     private fun revealResult() {
         displayArea.post {
@@ -466,6 +491,7 @@ class MainActivity : Activity() {
                 OrdoMenu.Item(R.drawable.ic_equals, R.string.copy_exact, result != null && result.exact.isNotEmpty()) { result?.let { copy(it.exact) } },
                 OrdoMenu.Item(R.drawable.ic_steps, R.string.steps, hasSteps()) { showSteps() },
                 OrdoMenu.Item(R.drawable.ic_graph, R.string.graph, canGraph()) { showGraph() },
+                OrdoMenu.Item(R.drawable.ic_tag, R.string.stored_letters) { showLetters() },
                 OrdoMenu.Item(R.drawable.ic_settings, R.string.settings) { showSettings() },
             ),
         )
@@ -482,13 +508,22 @@ class MainActivity : Activity() {
     private fun hasSteps(): Boolean {
         val source = input.text.toString()
         val (angle, exact, places) = Triple(degrees, exactResults, digits)
+        val values = stored
         if (source.isBlank()) return false
-        return EngineJob.within(150) { runCatching { NativeCalculator.steps(source, angle, exact, places) }.isSuccess } ?: true
+        return EngineJob.within(150) { runCatching { NativeCalculator.steps(source, angle, exact, places, values) }.isSuccess } ?: true
     }
 
     private fun showSteps() {
         if (stepsSheet?.isShowing == true) return
-        stepsSheet = StepsSheet(this, glyphs, input.text.toString(), degrees, exactResults, digits, ::copy).also { it.show() }
+        stepsSheet = StepsSheet(this, glyphs, input.text.toString(), degrees, exactResults, digits, stored, ::copy).also { it.show() }
+    }
+
+    private fun showLetters() {
+        if (lettersSheet?.isShowing == true) return
+        lettersSheet = LettersSheet(this, glyphs, settings) {
+            stored = settings.stored
+            recalculate()
+        }.also { it.show() }
     }
 
     private fun showGraph() = startActivity(
@@ -589,6 +624,7 @@ class MainActivity : Activity() {
         state.putString("expression", input.text.toString())
         state.putBoolean("degrees", degrees)
         state.putBoolean("completed", completed || waiting == Purpose.ANSWER || waiting == Purpose.RECORD)
+        state.putBundle("stored", Bundle().apply { stored.forEach(::putString) })
         state.putBoolean("scientific", keypad.scientific)
         state.putInt("function_page", keypad.page)
         state.putBoolean("history_open", historyPanel != null)
@@ -600,6 +636,7 @@ class MainActivity : Activity() {
         expressionEditor?.dismiss()
         settingsSheet?.dismiss()
         stepsSheet?.dismiss()
+        lettersSheet?.dismiss()
         handler.removeCallbacks(preview)
         waiting = null
         job?.cancel()

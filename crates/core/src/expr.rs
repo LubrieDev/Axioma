@@ -295,7 +295,10 @@ fn collect(factors: Vec<Expr>) -> Result<(Rational, Vec<Expr>, bool)> {
         let slot = entries.iter_mut().find(|(b, e, _)| {
             // x/x = 1 wherever x/x exists; the caller reports the excluded points.
             *b == base
-                && (known_nonzero(&base) || base.has_unknowns() || positive_number(e) && positive_number(&exponent))
+                && (known_nonzero(&base)
+                    || base.has_unknowns()
+                    || positive_number(e) && positive_number(&exponent)
+                    || matches!(eval::sign(&base), Ok(Some(Ordering::Less | Ordering::Greater))))
         });
         match slot {
             Some((_, sum, count)) => {
@@ -1315,6 +1318,15 @@ fn lower_node(node: &Node, degrees: bool) -> Result<Expr> {
         Node::Variable(name) => Ok(Expr::Var(*name)),
         Node::Degrees(inner) if degrees => go(inner),
         Node::Degrees(inner) => mul(vec![go(inner)?, frac(1, 180), Expr::Const(Constant::Pi)]),
+        Node::Sexagesimal { degrees: whole, minutes, seconds } => {
+            let part = |value: &Option<crate::syntax::Number>| value.as_ref().map_or_else(|| int(0), number);
+            let value = add(vec![
+                number(whole),
+                mul(vec![part(minutes), frac(1, 60)])?,
+                mul(vec![part(seconds), frac(1, 3600)])?,
+            ])?;
+            if degrees { Ok(value) } else { mul(vec![value, frac(1, 180), Expr::Const(Constant::Pi)]) }
+        }
         Node::Call { .. } => crate::operate::value(node, degrees),
         Node::Imaginary | Node::Infinity | Node::Compare(..) | Node::Chain(..) | Node::System(_) => {
             Err(EvaluationError::NotSupported)
@@ -1364,6 +1376,12 @@ fn lower_node(node: &Node, degrees: bool) -> Result<Expr> {
                 Function::Arccos => turned(arc(Arc::Cos, argument)?),
                 Function::Arctan => turned(arc(Arc::Tan, argument)?),
                 Function::Sinh | Function::Cosh | Function::Tanh => hyperbolic(*function, argument),
+                Function::Coth => pow(hyperbolic(Function::Tanh, argument)?, int(-1)),
+                Function::Sech => pow(hyperbolic(Function::Cosh, argument)?, int(-1)),
+                Function::Csch => pow(hyperbolic(Function::Sinh, argument)?, int(-1)),
+                Function::Arcoth => derived(Function::Artanh, pow(argument, int(-1))?),
+                Function::Arsech => derived(Function::Arcosh, pow(argument, int(-1))?),
+                Function::Arcsch => derived(Function::Arsinh, pow(argument, int(-1))?),
                 Function::Cot | Function::Sec | Function::Csc => derived(*function, angle(argument)?),
                 Function::Arccot | Function::Arcsec | Function::Arccsc => turned(derived(*function, argument)?),
                 _ => derived(*function, argument),

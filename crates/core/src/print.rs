@@ -124,8 +124,9 @@ fn write(expr: &Expr, style: Style) -> String {
     }
 }
 
-/// A sum of monomials over a common denominator: (√6 − √2)/4, (1 + π)/2.
-fn common_fraction(terms: &[Expr], style: Style) -> Option<String> {
+/// What a sum of monomials is multiplied by to clear its common denominator,
+/// negative when every term is, and the terms then left.
+fn over_common(terms: &[Expr]) -> Option<(Rational, Vec<Expr>)> {
     // x + π/4 is a shifted angle, and (4x + π)/4 hides it.
     let shift = |term: &Expr| split_coefficient(term).1 == Expr::Const(Constant::Pi);
     if terms.iter().any(shift) && terms.iter().any(|t| t.has_unknowns() && split_coefficient(t).0.is_integer()) {
@@ -165,10 +166,17 @@ fn common_fraction(terms: &[Expr], style: Style) -> Option<String> {
             }
         })
         .collect();
+    Some((scale, numerator))
+}
+
+/// A sum of monomials over a common denominator: (√6 − √2)/4, (1 + π)/2.
+fn common_fraction(terms: &[Expr], style: Style) -> Option<String> {
+    let (scale, numerator) = over_common(terms)?;
+    let denominator = scale.numerator();
     let top = sum_terms(&numerator, style);
-    let sign = if negative { "-" } else { "" };
+    let sign = if scale.is_negative() { "-" } else { "" };
     Some(match style {
-        Style::Latex => format!("{sign}\\frac{{{top}}}{{{}}}", integer(&denominator, style)),
+        Style::Latex => format!("{sign}\\frac{{{top}}}{{{}}}", integer(denominator, style)),
         Style::Text => format!("{sign}({top})/{denominator}"),
     })
 }
@@ -418,6 +426,14 @@ fn product(expr: &Expr, style: Style) -> String {
             Expr::Num(q) => coefficient = coefficient.mul(q),
             Expr::Pow(base, exponent) if exponent.as_num().is_some_and(Rational::is_negative) => {
                 let positive = exponent.as_num().unwrap().neg();
+                // 1/((1+e)/2) reads better as 2/(1+e).
+                if let (true, Expr::Add(terms)) = (positive.is_one(), &**base)
+                    && let Some((scale, top)) = over_common(terms)
+                {
+                    coefficient = coefficient.mul(&scale);
+                    denominator.push(Expr::Add(top));
+                    continue;
+                }
                 let shown = if positive.is_one() {
                     (**base).clone()
                 } else {
@@ -436,8 +452,17 @@ fn product(expr: &Expr, style: Style) -> String {
         Expr::Add(_) | Expr::Pow(..) => 2,
         _ => 3,
     };
-    numerator.sort_by_key(rank);
-    denominator.sort_by_key(rank);
+    // Letters among themselves go alphabetically: x²y, not yx².
+    let letter = |item: &Expr| match item {
+        Expr::Var(name) => Some(*name),
+        Expr::Pow(base, _) => match **base {
+            Expr::Var(name) => Some(name),
+            _ => None,
+        },
+        _ => None,
+    };
+    numerator.sort_by_key(|item| (rank(item), letter(item)));
+    denominator.sort_by_key(|item| (rank(item), letter(item)));
     let sign = if coefficient.is_negative() { "-" } else { "" };
     let lone_top = coefficient.numerator().is_one() && numerator.len() == 1;
     let lone_bottom = coefficient.denominator().is_one() && denominator.len() == 1;

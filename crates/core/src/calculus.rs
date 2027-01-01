@@ -129,6 +129,9 @@ fn integral(f: &Expr, v: char, depth: usize) -> Option<Expr> {
     if constant != int(1) {
         return mul(vec![constant, integral(&core, v, depth)?]).ok();
     }
+    if let Some(found) = over_a_wave(f, v) {
+        return Some(found);
+    }
     if let Some((top, bottom)) = fraction(f, v) {
         if let Some(found) = rational(&top, &bottom, v).or_else(|| biquadratic(&top, &bottom, v)) {
             return Some(found);
@@ -151,6 +154,34 @@ fn integral(f: &Expr, v: char, depth: usize) -> Option<Expr> {
             let wide = expand(f).ok().filter(|wide| wide != f)?;
             integral(&wide, v, depth + 1)
         })
+}
+
+/// 1/(a + b sin kx) and 1/(a + b cos kx) with a² > b², through t = tan(kx/2).
+fn over_a_wave(f: &Expr, v: char) -> Option<Expr> {
+    let Expr::Pow(base, exponent) = f else { return None };
+    let Expr::Add(items) = &**base else { return None };
+    if **exponent != int(-1) || items.len() != 2 {
+        return None;
+    }
+    let level = items.iter().find_map(Expr::as_num)?.clone();
+    let (height, wave) = expr::split_coefficient(items.iter().find(|item| item.has(v))?);
+    let Expr::Trig(wave @ (Trig::Sin | Trig::Cos), angle) = wave else { return None };
+    let (rate, shift) = linear(&angle, v)?;
+    let rate = rate.as_num()?.clone();
+    let spread = level.mul(&level).sub(&height.mul(&height));
+    if !shift.is_zero() || spread.is_negative() || spread.is_zero() {
+        return None;
+    }
+    let root = pow(Expr::Num(spread), Expr::Num(Rational::fraction(1, 2))).ok()?;
+    let half = mul(vec![Expr::Num(Rational::fraction(1, 2)), *angle]).ok()?;
+    let turn = trig(Trig::Tan, half).ok()?;
+    let inside = match wave {
+        Trig::Sin => add(vec![mul(vec![Expr::Num(level), turn]).ok()?, Expr::Num(height)]).ok()?,
+        _ => mul(vec![Expr::Num(level.sub(&height)), turn]).ok()?,
+    };
+    let inside = div(inside, root.clone()).ok()?;
+    let scale = div(Expr::Num(Rational::from_i64(2).div(&rate)?), root).ok()?;
+    mul(vec![scale, arc(Arc::Tan, inside).ok()?]).ok()
 }
 
 /// `(c, g)` with `f = c·g` and every factor of `g` depending on `v`.

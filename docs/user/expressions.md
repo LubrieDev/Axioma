@@ -30,7 +30,7 @@ into known names: `esin(30)` is e·sin(30).
 ## Functions and angle units
 
 Names: `sqrt`, `root`, `abs`, `sin`, `cos`, `tan`,
-`cot`, `sec`, `csc`, `arcsin`, `arccos`, `arctan`, `sinh`, `cosh`, `tanh`, `ln`, `log`, `exp`. Functions normally need a
+`cot`, `sec`, `csc`, `arcsin`, `arccos`, `arctan`, `sinh`, `cosh`, `tanh`, `coth`, `sech`, `csch` and their inverses, `ln`, `log`, `exp`. Functions normally need a
 grouped argument. `ln` is natural log; plain `log` is base 10. Use a semicolon for
 an arbitrary base: `log(argument;base)`. `log(8;2)=3`; `log(8,2)` instead means
 base-10 log of decimal 8.2.
@@ -39,6 +39,22 @@ RAD means radians; DEG means degrees. Units are not inferred. In RAD,
 `sin(pi)=0`, `tan(pi)=0`, and `tan(pi/2)` is Undefined. In DEG, `sin(90)=1` and
 `tan(90)` is Undefined. Selected multiples of pi/12 in RAD or 15 degrees in DEG
 have exact radical values.
+
+## Degrees, minutes and seconds
+
+`17°34'23"` is an angle, also written `17°34′23″` or `17^{\circ}34'23''`. The `° ′ ″` key, on the
+second page of the scientific keypad, writes the sign that comes next.
+
+- Angles added, subtracted or scaled by numbers are answered the same way:
+  `89°59'60"-48°34'23"` is `41°25′37″`.
+- One angle on its own is converted, as `75°` is: radians in RAD, decimal degrees in DEG (`10°30'` is `10.5°`).
+- `dms(x)` writes x degrees this way, whatever the unit: `dms(72.345687)` is `72°20′44.4732″`.
+
+Seconds are rounded to four decimals, and marked with ≈ when that loses something.
+
+## Proportions
+
+A colon is a ratio, so `2:3=4:x` (or `2:3::4:x`) gives `x=6`.
 
 ## Supported LaTeX
 

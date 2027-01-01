@@ -166,7 +166,7 @@ class GraphActivity : Activity() {
         graph.visibility = if (table) View.INVISIBLE else View.VISIBLE
         values.visibility = if (table && functions.isNotEmpty()) View.VISIBLE else View.INVISIBLE
         noValues.visibility = if (table && functions.isEmpty()) View.VISIBLE else View.INVISIBLE
-        graph.contentDescription = getString(R.string.graph_spoken, entries.filter { it.visible }.joinToString { CalculatorInput.spoken(it.source) })
+        graph.contentDescription = getString(R.string.graph_spoken, entries.filter { it.visible }.joinToString { PlainMath.of(it.source) })
         if (table) values.show(functions)
         reading.text = if (table) getString(R.string.table_step, values.step) else hint()
         tableButton.isSelected = table
@@ -204,7 +204,7 @@ class GraphActivity : Activity() {
 
     private fun row(entry: Entry) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
-        val spoken = CalculatorInput.spoken(entry.source)
+        val spoken = PlainMath.of(entry.source)
         val color = getColor(entry.color)
         addView(
             ImageView(context).apply {

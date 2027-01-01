@@ -18,12 +18,12 @@ system by the same author under GPL-3.0-only.
 
 | Font | Declared license | Where it ships |
 | --- | --- | --- |
-| Fluvent Sans Serif Regular and Medium | SIL Open Font License 1.1 | `app/src/main/res/font/fluvent_sans.ttf` and `fluvent_sans_medium.ttf`; license in `licenses/Fluvent-OFL.txt` |
+| Fluvent Sans Serif 1.110, Regular and Medium | SIL Open Font License 1.1 | `app/src/main/res/font/fluvent_sans.ttf` and `fluvent_sans_medium.ttf`; license in `licenses/Fluvent-OFL.txt` |
 | LMath up to 2.1 | MIT | Algebra, calculus and curve tracing adapted to Rust in `crates/core/src`; license in `licenses/LMath-MIT.txt` |
 | LMath 3.0 and 3.0.1 | GPL-3.0-only | Matrices, series, number theory, complex numbers, conics, statistics, differential equations, rewriting and steps in `crates/core/src/matrix.rs`, `taylor.rs`, `numbers.rs`, `complex.rs`, `conic.rs`, `stats.rs`, `ode.rs`, `rewrite.rs` and `steps.rs`; same license as Axioma, in `LICENSE` |
 
-The fonts are bundled unmodified and are not sold by themselves. Glyphs Fluvent
-lacks (such as ∛) fall back to the system font.
+The fonts are bundled unmodified and are not sold by themselves. Characters
+Fluvent lacks fall back to the system font.
 
 ## Offline mathematical presentation
 

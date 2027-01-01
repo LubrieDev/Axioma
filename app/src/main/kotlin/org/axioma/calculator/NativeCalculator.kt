@@ -33,16 +33,16 @@ object NativeCalculator {
     fun draft(source: String): String =
         if (source.isBlank()) "0" else engine { engineDraft(source) } ?: MathText.unfinished(source)
 
-    /** The result format changes the presentation; the continuation stays exact in both. */
+    /** [stored] says what is kept in each letter. The result format changes the presentation; the continuation stays exact in both. */
     @JvmStatic
-    fun calculateMode(source: String, degrees: Boolean, exact: Boolean, digits: Int = 30): CalculationResult = engine {
-        val c = engineCalculate(source, angle(degrees), format(exact), digits.toUInt())
-        CalculationResult(c.exact, c.precise, c.display, c.continuation, c.text, c.latex, c.exactDisplay, c.notice)
+    fun calculateMode(source: String, degrees: Boolean, exact: Boolean, digits: Int = 30, stored: Map<String, String> = emptyMap()): CalculationResult = engine {
+        val c = engineCalculate(source, angle(degrees), format(exact), digits.toUInt(), stored)
+        CalculationResult(c.exact, c.precise, c.display, c.continuation, c.text, c.latex, c.exactDisplay, c.notice, c.letter, c.value, c.used)
     }
 
     /** How the result is reached. */
-    fun steps(source: String, degrees: Boolean, exact: Boolean, digits: Int): List<Step> = engine {
-        engineSteps(source, angle(degrees), format(exact), digits.toUInt())
+    fun steps(source: String, degrees: Boolean, exact: Boolean, digits: Int, stored: Map<String, String> = emptyMap()): List<Step> = engine {
+        engineSteps(source, angle(degrees), format(exact), digits.toUInt(), stored)
     }
 
     /** What to draw for a function, an equation or an inequality in x and y; [values] says what other letters are worth. */

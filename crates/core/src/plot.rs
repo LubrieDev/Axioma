@@ -8,9 +8,10 @@
 use crate::algebra;
 use crate::expr::{self, Expr};
 use crate::num::Rational;
+use crate::piecewise::{self, From, Range};
 use crate::real::{Axis, Letters, Real};
 use crate::solve::Equation;
-use crate::syntax::{self, Constant, Function, Node, Number, Operation, Quotient, Relation};
+use crate::syntax::{self, Constant, Function, Node, Number, Operation, Product, Quotient, Relation};
 use crate::trace::{Mark, MarkKind, Region, Trace, Viewport, roots, show_marks, trace_function, valley};
 use crate::{AngleUnit, EvaluationError, read};
 use std::collections::HashMap;
@@ -41,6 +42,10 @@ struct Border {
 
 #[derive(Clone, Debug)]
 enum Shape {
+    /// (x(t), y(t)) for t from one bound to the other.
+    Path(Real, Real, f64, f64),
+    /// y = f(x), each rule over its own stretch of x.
+    Pieces(Vec<(Rule, Range)>),
     /// y = f(x)
     Height(Rule),
     /// x = g(y)
@@ -70,6 +75,10 @@ impl Shape {
 
     fn height(&self, x: f64) -> f64 {
         match self {
+            Shape::Pieces(pieces) => {
+                let holds = pieces.iter().find(|(_, range)| range.holds(None, x, From::Here));
+                holds.map_or(f64::NAN, |(rule, _)| rule.body.at_point(x, 0.0))
+            }
             Shape::Height(rule) if rule.slope == -1.0 => rule.body.at_point(x, 0.0),
             Shape::Height(rule) => -rule.body.at_point(x, 0.0) / rule.slope,
             _ => f64::NAN,
@@ -86,9 +95,10 @@ impl Shape {
     /// Zero on the curve, with a different sign on each side.
     fn difference(&self, x: f64, y: f64) -> f64 {
         match self {
-            Shape::Height(_) => y - self.height(x),
+            Shape::Height(_) | Shape::Pieces(_) => y - self.height(x),
             Shape::Width(_) => x - self.width(y),
             Shape::Outline(body) => body.at_point(x, y),
+            Shape::Path(..) => f64::NAN,
         }
     }
 
@@ -105,8 +115,207 @@ impl Shape {
                 trace
             }
             Shape::Outline(body) => outline(self, body, view),
+            Shape::Path(x, y, from, to) => walk(x, y, (*from, *to), view),
+            Shape::Pieces(pieces) => trace_pieces(pieces, view),
         }
     }
+}
+
+/// Each piece is traced over its own stretch, so that a jump is not joined.
+fn trace_pieces(pieces: &[(Rule, Range)], view: Viewport) -> Trace {
+    let mut whole = Trace::default();
+    for (index, (rule, range)) in pieces.iter().enumerate() {
+        let left = range.low.as_ref().map_or(view.left, |bound| bound.at.max(view.left));
+        let right = range.high.as_ref().map_or(view.right, |bound| bound.at.min(view.right));
+        if left >= right {
+            continue;
+        }
+        let width = view.width * (right - left) / (view.right - view.left);
+        let part = Viewport { left, right, width: width.max(2.0), ..view };
+        // An earlier condition wins where two of them overlap.
+        let height = |x: f64| {
+            let taken = pieces[..index].iter().any(|(_, other)| other.holds(None, x, From::Here));
+            if taken || !range.holds(None, x, From::Here) { f64::NAN } else { rule.body.at_point(x, 0.0) }
+        };
+        let trace = trace_function(&height, part);
+        whole.branches.extend(trace.branches);
+        whole.asymptotes.extend(trace.asymptotes);
+        whole.marks.extend(trace.marks);
+    }
+    let ends = jump_ends(pieces);
+    let near = |a: f64, b: f64, size: f64| (a - b).abs() < size * 1e-6;
+    // A hollow zero or intercept on an end that is included would say the opposite.
+    whole.marks.retain(|mark| {
+        !ends
+            .iter()
+            .any(|end| near(end.x, mark.x, view.right - view.left) && near(end.y, mark.y, view.top - view.bottom))
+    });
+    show_marks(&mut whole, view, ends);
+    whole
+}
+
+/// The ends of the pieces where one does not run into the next, each with
+/// whether the point belongs to the curve.
+fn jump_ends(pieces: &[(Rule, Range)]) -> Vec<Mark> {
+    let mut cuts: Vec<f64> =
+        pieces.iter().flat_map(|(_, range)| range.low.iter().chain(&range.high)).map(|bound| bound.at).collect();
+    cuts.sort_by(f64::total_cmp);
+    cuts.dedup();
+    let mut ends: Vec<Mark> = Vec::new();
+    for x in cuts {
+        let from = |side: From| {
+            let holds = pieces.iter().find(|(_, range)| range.holds(None, x, side));
+            holds.map(|(rule, _)| rule.body.at_point(x, 0.0)).filter(|y| y.is_finite())
+        };
+        let same = |a: f64, b: f64| (a - b).abs() <= 1e-9 * (1.0 + a.abs());
+        let (here, beside) = (from(From::Here), [from(From::Left), from(From::Right)]);
+        if let Some(y) = here {
+            if beside.iter().all(|side| side.is_some_and(|other| same(other, y))) {
+                continue;
+            }
+            ends.push(Mark { kind: MarkKind::Included, x, y });
+        }
+        for y in beside.into_iter().flatten() {
+            if !ends.iter().any(|end| end.x == x && same(end.y, y)) {
+                ends.push(Mark { kind: MarkKind::Excluded, x, y });
+            }
+        }
+    }
+    ends
+}
+
+/// Samples of a path, enough for twelve turns to look round.
+const STEPS: usize = 6000;
+/// Turns drawn when the bounds of an angle are not given, in radians.
+const TURNS: f64 = 12.0 * std::f64::consts::PI;
+
+/// Coordinates walked by one letter: `curve(x(t); y(t))`, or r = f(θ).
+struct Path {
+    x: Node,
+    y: Node,
+    letter: char,
+    bounds: Option<(Node, Node)>,
+    polar: bool,
+}
+
+fn is_two(node: &Node) -> bool {
+    expr::lower(node.ungrouped(), false).is_ok_and(|value| value == expr::int(2))
+}
+
+fn path(node: &Node) -> Option<Path> {
+    match node.ungrouped() {
+        Node::Call { operation: Operation::Path, arguments, .. } => {
+            let both: Vec<char> = arguments[..2].iter().flat_map(Node::free_variables).collect();
+            let letter = if both.contains(&'t') { 't' } else { syntax::preferred(&both) };
+            let bounds = match &arguments[2..] {
+                [from, to] => Some((from.clone(), to.clone())),
+                _ => None,
+            };
+            Some(Path { x: arguments[0].clone(), y: arguments[1].clone(), letter, bounds, polar: false })
+        }
+        Node::Compare(left, Relation::Equal, right) => {
+            let radius = match left.ungrouped() {
+                Node::Variable('r') => (**right).clone(),
+                // r² = f(θ), as in a lemniscate: −r is reached half a turn away.
+                Node::Power(base, two) if *base.ungrouped() == Node::Variable('r') && is_two(two) => {
+                    Node::Apply(Function::Sqrt, right.clone())
+                }
+                _ => return None,
+            };
+            let names = right.free_variables();
+            // Without the angle, r = 2 is a circle.
+            let letter = match ['θ', 't'].into_iter().find(|name| names.contains(name)) {
+                Some(name) => name,
+                None if names.is_empty() => 'θ',
+                None => return None,
+            };
+            if names.iter().any(|name| matches!(name, 'x' | 'y' | 'r')) {
+                return None;
+            }
+            let along = |wave| {
+                let turn = Node::Apply(wave, Box::new(Node::Variable(letter)));
+                Node::Multiply(Box::new(radius.clone()), Box::new(turn), Product::Dot)
+            };
+            let (x, y) = (along(Function::Cos), along(Function::Sin));
+            Some(Path { x, y, letter, bounds: None, polar: true })
+        }
+        _ => None,
+    }
+}
+
+impl Path {
+    fn parameters(&self) -> Vec<char> {
+        let mut names: Vec<char> = self.x.free_variables();
+        names.extend(self.y.free_variables());
+        names.retain(|name| *name != self.letter);
+        names
+    }
+
+    fn curve(&self, degrees: bool, given: impl Fn(char) -> f64) -> Result<Shape, EvaluationError> {
+        let filled = |node: &Node| {
+            self.parameters().into_iter().fold(node.clone(), |node, name| node.with_letter(name, &decimal(given(name))))
+        };
+        let real =
+            |node: &Node| Real::of_node(&filled(node), self.letter, degrees).ok_or(EvaluationError::NotSupported);
+        let turn = if degrees { 180.0 / std::f64::consts::PI } else { 1.0 };
+        let (from, to) = match &self.bounds {
+            Some((from, to)) => (real(from)?.at(0.0), real(to)?.at(0.0)),
+            None if self.polar || periodic(&self.x) || periodic(&self.y) => (0.0, TURNS * turn),
+            None => (-10.0, 10.0),
+        };
+        if !(from < to && from.is_finite() && to.is_finite()) {
+            return Err(EvaluationError::NotSupported);
+        }
+        Ok(Shape::Path(real(&self.x)?, real(&self.y)?, from, to))
+    }
+}
+
+fn periodic(node: &Node) -> bool {
+    matches!(node, Node::Apply(Function::Sin | Function::Cos | Function::Tan, _))
+        || node.children().into_iter().any(periodic)
+}
+
+/// The points of a path, broken where it has none or jumps off the screen.
+fn walk(x: &Real, y: &Real, (from, to): (f64, f64), view: Viewport) -> Trace {
+    let (across, up) = (view.right - view.left, view.top - view.bottom);
+    let mut trace = Trace::default();
+    let mut branch: Vec<f64> = Vec::new();
+    let point = |t: f64| Some((x.at(t), y.at(t))).filter(|(a, b)| a.is_finite() && b.is_finite());
+    // Where the path begins or ends between two samples, as r = √cos θ does at the pole.
+    let edge = |mut has: f64, mut lacks: f64| {
+        for _ in 0..50 {
+            let middle = (has + lacks) / 2.0;
+            if point(middle).is_some() { has = middle } else { lacks = middle }
+        }
+        point(has)
+    };
+    let mut before: Option<(f64, bool)> = None;
+    for step in 0..=STEPS {
+        let t = from + (to - from) * step as f64 / STEPS as f64;
+        let (a, b) = (x.at(t), y.at(t));
+        let there = point(t).is_some();
+        if let Some((last, was)) = before.filter(|(_, was)| *was != there) {
+            let end = if was { edge(last, t) } else { edge(t, last) };
+            let on_screen = |(a, b): &(f64, f64)| {
+                a.abs() <= view.left.abs().max(view.right.abs()) + across
+                    && b.abs() <= view.top.abs().max(view.bottom.abs()) + up
+            };
+            if let Some((a, b)) = end.filter(on_screen) {
+                branch.extend([a, b]);
+            }
+        }
+        before = Some((t, there));
+        let jumps = branch.last_chunk::<2>().is_some_and(|[c, d]| (a - c).abs() > across || (b - d).abs() > up);
+        if !a.is_finite() || !b.is_finite() || jumps {
+            trace.branches.push(std::mem::take(&mut branch));
+        }
+        if a.is_finite() && b.is_finite() {
+            branch.extend([a, b]);
+        }
+    }
+    trace.branches.push(branch);
+    trace.branches.retain(|branch| branch.len() >= 4);
+    trace
 }
 
 /// The letters that are neither of the axes and take a value, as in y = a·x + b.
@@ -138,7 +347,8 @@ pub fn letters_with_values(source: &str) -> Result<Vec<String>, EvaluationError>
     let node = read(source)?;
     let mut parts = Vec::new();
     split(&node, &mut parts);
-    let mut names: Vec<String> = parts.into_iter().flat_map(parameters).map(String::from).collect();
+    let needed = |part: &Node| path(part).map_or_else(|| parameters(part), |path| path.parameters());
+    let mut names: Vec<String> = parts.into_iter().flat_map(needed).map(String::from).collect();
     names.sort();
     names.dedup();
     Ok(names)
@@ -249,9 +459,23 @@ impl Curve {
     /// Reads `f(x)`, an equation or an inequality in x and y, with a value for
     /// each of its other letters. Those not given are 1.
     pub fn new(source: &str, angle: AngleUnit, values: &[(char, f64)]) -> Result<Curve, EvaluationError> {
-        let node = drawn(*read(source)?);
+        let node = gathered(drawn(*read(source)?), angle)?;
         let given = |name: char| values.iter().find(|(other, _)| *other == name).map_or(1.0, |(_, value)| *value);
-        let curve = Curve::of_node(&with_values(&node, given), angle == AngleUnit::Degrees)?;
+        let degrees = angle == AngleUnit::Degrees;
+        if let Some(path) = path(&node) {
+            let border = Border { shape: path.curve(degrees, given)?, open: false };
+            let latex = syntax::to_latex(node.ungrouped());
+            return Ok(Curve { latex, borders: vec![border], conditions: Vec::new() });
+        }
+        if let Some(arguments) = piecewise::arguments(&node) {
+            let filled = with_values(&node, given);
+            let filled = piecewise::arguments(&filled).unwrap_or(arguments);
+            let border = Border { shape: pieces(filled, degrees)?, open: false };
+            let shown = syntax::to_latex(node.ungrouped());
+            let latex = if matches!(node.ungrouped(), Node::Compare(..)) { shown } else { format!("y={shown}") };
+            return Ok(Curve { latex, borders: vec![border], conditions: Vec::new() });
+        }
+        let curve = Curve::of_node(&with_values(&node, given), degrees)?;
         let alone = !matches!(node.ungrouped(), Node::Compare(..) | Node::Chain(..));
         let latex = syntax::to_latex(if alone { &node } else { node.ungrouped() });
         Ok(Curve { latex: if alone { format!("y={latex}") } else { latex }, ..curve })
@@ -339,7 +563,7 @@ impl Curve {
 
     /// Whether every x has at most one y, so that it can be read and listed.
     pub fn is_function(&self) -> bool {
-        matches!(self.shape(), Some(Shape::Height(_)))
+        matches!(self.shape(), Some(Shape::Height(_) | Shape::Pieces(_)))
     }
 
     /// The value at `x`; NaN where there is none, or where it is not a function.
@@ -423,17 +647,39 @@ fn cells(view: Viewport, side: f64) -> (usize, usize) {
     (count(view.width), count(view.height))
 }
 
+fn pieces(arguments: &[Node], degrees: bool) -> Result<Shape, EvaluationError> {
+    let v = piecewise::letter(arguments)?;
+    let found = piecewise::pieces(arguments, degrees)?
+        .into_iter()
+        .map(|piece| {
+            let body = Real::of_node(piece.body, v, degrees).ok_or(EvaluationError::NotSupported)?;
+            Ok((Rule { body, slope: -1.0 }, piece.range))
+        })
+        .collect::<Result<_, EvaluationError>>()?;
+    Ok(Shape::Pieces(found))
+}
+
 /// The curves worth drawing for an input: each condition of a system, and both
 /// sides of an equation in one letter, whose roots are then where they cross.
 pub fn parts(source: &str, angle: AngleUnit) -> Result<Vec<String>, EvaluationError> {
-    let node = drawn(*read(source)?);
+    let node = gathered(drawn(*read(source)?), angle)?;
     let mut found = Vec::new();
     split(&node, &mut found);
     if found.len() > MAX_PARTS {
         return Err(EvaluationError::ResourceLimit);
     }
     for part in &found {
-        Curve::of_node(&with_values(part, |_| 1.0), angle == AngleUnit::Degrees)?;
+        let degrees = angle == AngleUnit::Degrees;
+        match path(part) {
+            Some(path) => drop(path.curve(degrees, |_| 1.0)?),
+            None => {
+                let filled = with_values(part, |_| 1.0);
+                match piecewise::arguments(&filled) {
+                    Some(arguments) => drop(pieces(arguments, degrees)?),
+                    None => drop(Curve::of_node(&filled, degrees)?),
+                }
+            }
+        }
     }
     if let [_] = found[..] {
         return Ok(vec![source.to_owned()]);
@@ -475,6 +721,11 @@ fn both_equal(left: &Real, right: &Real) -> Real {
 }
 
 /// `conic(…)` draws the conic it describes, whose `= 0` may be left out.
+/// With its functions by pieces ready to draw: 2f and f′ are defined by pieces too.
+fn gathered(node: Node, angle: AngleUnit) -> Result<Node, EvaluationError> {
+    Ok(piecewise::gathered(&node, angle == AngleUnit::Degrees)?.unwrap_or(node))
+}
+
 fn drawn(node: Node) -> Node {
     let Node::Call { operation: Operation::Conic, arguments, .. } = node.ungrouped() else { return node };
     match &arguments[..] {
@@ -744,8 +995,12 @@ pub fn crossings(one: &Curve, other: &Curve, view: Viewport) -> Vec<(f64, f64)> 
         if scale < 1e-12 * height { Vec::new() } else { roots(f, from, to, columns(pixels), scale) }
     };
     let mut found: Vec<(f64, f64)> = match (one, other) {
-        (Shape::Height(_), curve) | (curve, Shape::Height(_)) => {
-            let function = if matches!(one, Shape::Height(_)) { one } else { other };
+        // A path is only known by its points.
+        (Shape::Path(..), _) | (_, Shape::Path(..)) => {
+            met(&one.trace(view).branches, &other.trace(view).branches, view)
+        }
+        (Shape::Height(_) | Shape::Pieces(_), curve) | (curve, Shape::Height(_) | Shape::Pieces(_)) => {
+            let function = if matches!(one, Shape::Height(_) | Shape::Pieces(_)) { one } else { other };
             let curve = if std::ptr::eq(function, one) { other } else { curve };
             along(&|x| curve.difference(x, function.height(x)), view.left, view.right, view.width)
                 .into_iter()

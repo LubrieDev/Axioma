@@ -11,6 +11,7 @@ renderer resources. A synthetic HTTPS origin is an identifier, not a network ser
 ## On-device storage
 
 - Result-format preference in application-private SharedPreferences.
+- Values kept in letters, until they are cleared in Stored letters.
 - Up to 50 history records, including expressions and result data.
 - Activity/editor state for recreation, including an unfinished source draft.
 

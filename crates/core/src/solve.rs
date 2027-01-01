@@ -1158,6 +1158,12 @@ pub fn conditions(node: &Node, degrees: bool, found: &mut Vec<Condition>) {
                 Function::Cot | Function::Csc => {
                     lower(&Node::Apply(Function::Sin, inside.clone()), degrees).map(Condition::NotZero)
                 }
+                Function::Coth | Function::Csch => {
+                    lower(&Node::Apply(Function::Sinh, inside.clone()), degrees).map(Condition::NotZero)
+                }
+                Function::Arcoth => w().and_then(|w| sub(pow(w, int(2))?, int(1))).map(Condition::Positive),
+                Function::Arsech => w().and_then(|w| mul(vec![w.clone(), sub(int(1), w)?])).map(Condition::NotNegative),
+                Function::Arcsch => w().map(Condition::NotZero),
                 Function::Arcsin | Function::Arccos => {
                     w().and_then(|w| sub(int(1), pow(w, int(2))?)).map(Condition::NotNegative)
                 }
@@ -2229,7 +2235,7 @@ impl Equation<'_> {
 }
 
 /// The values `start + n·step` between two bounds.
-fn members(start: &Expr, step: &Expr, low: f64, high: f64) -> Result<Vec<Expr>> {
+pub fn members(start: &Expr, step: &Expr, low: f64, high: f64) -> Result<Vec<Expr>> {
     let (x, length) = (real::estimate(start), real::estimate(step));
     let (first, last) = (((low - x) / length - 1e-9).ceil(), ((high - x) / length + 1e-9).floor());
     if !(last - first).is_finite() || last - first > MAX_MEMBERS {

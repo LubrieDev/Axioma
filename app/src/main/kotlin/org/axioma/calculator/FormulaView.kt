@@ -164,7 +164,7 @@ class FormulaView(
         require(value.length <= 16384) { "Formula exceeds the rendering limit." }
         latex = value
         revision++
-        contentDescription = CalculatorInput.spoken(source)
+        contentDescription = PlainMath.of(source)
         if (ready && !released) render()
     }
 
@@ -201,7 +201,7 @@ class FormulaView(
             return
         }
         web?.evaluateJavascript(
-            "window.Axioma.render(${JSONObject.quote(latex)},$revision,${JSONObject.quote(resultLatex)}," +
+            "window.Axioma.render(${JSONObject.quote(context.worded(latex))},$revision,${JSONObject.quote(context.worded(resultLatex))}," +
                 "${JSONObject.quote(resultText)},$finalResult,${JSONObject.quote(description)},$diagnosticResult,${JSONObject.quote(spokenResult)})",
             null,
         )

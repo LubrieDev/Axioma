@@ -199,8 +199,24 @@ class SmokeInstrumentation : Instrumentation() {
             val steps = NativeCalculator.steps("diff(x^2*sin(x))", false, true, 10)
             require(steps.first().rule == org.axioma.engine.Rule.GIVEN && steps.any { it.rule == org.axioma.engine.Rule.PRODUCT_RULE }) { steps.toString() }
             require(NativeCalculator.steps("dsolve(y'=y)", false, true, 10).last().latex == "y=Ce^{x}")
+            for (source in listOf("triangle(7;10;30°)", "ttest(52;50;8;40)", "diff(piecewise(x^2;x<0;x^3))", "implicit(x^2+y^2=25)")) {
+                require(NativeCalculator.steps(source, false, true, 10).size > 3) { source }
+            }
             for (source in listOf("2+2", "x+")) {
                 require(runCatching { NativeCalculator.steps(source, false, true, 10) }.isFailure) { source }
+            }
+        }
+        check("letters, systems, regressions and products of matrices") {
+            val kept = NativeCalculator.calculateMode("3/2→k", false, true)
+            require(kept.letter == "k" && kept.value == "3/2") { "${kept.letter} ${kept.value}" }
+            NativeCalculator.calculateMode("k^2", false, true, 30, mapOf("k" to kept.value)).let { require(it.text == "9/4" && it.used == listOf("k")) { it.text } }
+            require(runCatching { NativeCalculator.calculate("5→x", false) }.exceptionOrNull() is SyntaxException)
+            for ((source, expected) in listOf(
+                "x'=x+2y;y'=3x+2y" to "x=2C₁e^(4t)+C₂e^(-t)", "gamma(1/2)" to "√π", "sinreg(0;0;1;1;2;0;3;-1;4;0;5;1)" to "y≈sin(1.5707963x)",
+                "jordan(\\begin{bmatrix}3&1\\\\-1&1\\end{bmatrix})" to "P=", "lu(\\begin{bmatrix}2&1\\\\4&5\\end{bmatrix})" to "L=[1, 0; 2, 1]",
+            )) {
+                NativeCalculator.calculate(source, false).text.let { require(it.startsWith(expected)) { "$source: $it" } }
+                require(NativeCalculator.steps(source, false, true, 10).size > 2) { source }
             }
         }
         check("identities and expressions written another way") {
@@ -288,6 +304,11 @@ class SmokeInstrumentation : Instrumentation() {
             typed("\\int_{}^{}x¦\\,dx", "int", "()", "()", "x")
             typed("\\lim_{x\\to 0}\\sin(x)¦", "lim", "0", "()", "sin", "x", "()")
             typed("\\frac{d}{dx}(x^3)¦", "diff", "x", "^3", "()")
+            typed("x'=x+y;y'=x¦", "system", "x", "+", "y", ";", "x")
+            typed("x'=x+y;y'=x¦", "system", "x", "+", "y", "()", "x")
+            typed("5→a¦", "→", "5", "→", "→", "a")
+            typed("triangle(3;90°;4¦)", "triangle", "3", ";", "9", "0", CalculatorInput.ANGLE, ";", "4")
+            typed("dot(\\begin{bmatrix}1&2&3\\end{bmatrix};\\begin{bmatrix}4¦&&\\end{bmatrix})", "dot", "1", "()", "2", "()", "3", "()", "4")
             typed("2+\\sqrt[3]{27}+1¦", "2", "+", "3", CalculatorInput.ROOT, "2", "7", "()", "+", "1")
             typed("\\sqrt[4]{¦}", CalculatorInput.ROOT, "4", "()")
             typed("\\left|x−1\\right|=¦", "abs", "x", "−", "1", "()", CalculatorInput.EQUALS)
@@ -326,7 +347,7 @@ class SmokeInstrumentation : Instrumentation() {
             typed("\\begin{bmatrix}(1+2)¦&\\\\&\\end{bmatrix}", "matrix2", "()", "1", "+", "2", "()")
             typed("\\det(\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix})¦", "det", *matrix, "()")
             require(NativeCalculator.calculate(type("det", *matrix, "()").text, false).text == "-2")
-            require(CalculatorInput.spoken(type(*matrix).text) == "[1, 2; 3, 4]") { CalculatorInput.spoken(type(*matrix).text) }
+            require(PlainMath.of(type(*matrix).text) == "[1, 2; 3, 4]") { PlainMath.of(type(*matrix).text) }
             for (length in 1..matrix.size) {
                 val text = type(*matrix.take(length).toTypedArray()).text
                 require(NativeCalculator.draft(text).isNotEmpty()) { text }
@@ -341,7 +362,22 @@ class SmokeInstrumentation : Instrumentation() {
         check("the editor types commands") {
             val sum = CalculatorInput.typed("Σ")
             require(sum.text == "\\sum_{n=}^{}" && sum.cursor == 8 && CalculatorInput.typed("|").text == "|") { sum.text }
-            require(CalculatorInput.spoken("\\left|\\sin(30)\\right|") == "|sin(30) |") { CalculatorInput.spoken("\\left|\\sin(30)\\right|") }
+            require(PlainMath.of("\\left|\\sin(30)\\right|") == "|sin(30)|") { PlainMath.of("\\left|\\sin(30)\\right|") }
+        }
+        check("formulas read as plain text") {
+            for ((latex, text) in listOf(
+                "y'=-\\frac{2x}{2y}" to "y'=-2x/(2y)",
+                "S=\\frac{1}{2}ab\\sin C=\\frac{25\\sqrt{3}}{4}" to "S=1/2·ab sin C=25√3/4",
+                "\\cos A=\\frac{b^{2}+c^{2}-a^{2}}{2bc}" to "cos A=(b²+c²-a²)/(2bc)",
+                "\\int_{-1}^{0}2x^{2}\\,dx=\\left[\\frac{2x^{3}}{3}\\right]_{-1}^{0}" to "∫₋₁⁰ 2x² dx=[2x³/3]₋₁⁰",
+                "\\lim_{x\\to 1^{-}}\\left(x+1\\right)" to "lim x→1⁻ (x+1)",
+                "\\begin{array}{@{}l@{}}x=-4\\\\[4pt]x=2\\end{array}" to "x=-4; x=2",
+                "\\begin{cases}2x&x<0\\\\1&x\\ge 0\\end{cases}" to "[2x, x<0; 1, x≥0]",
+                "P_{\\ne}\\approx 0.121\\,924" to "P(≠) ≈ 0.121924",
+                "\\frac{d}{dx}\\!\\left(e^{2x}\\right)" to "d/dx (e^(2x))",
+                "\\sqrt[3]{x}+\\sqrt{x+1}+\\sqrt[4]{2}+\\sqrt[5]{2}" to "∛x+√(x+1)+∜2+⁵√2",
+                "x^(1/4)+x^{(2)}" to "x^(1/4)+x⁽²⁾",
+            )) require(PlainMath.of(latex) == text) { "$latex: ${PlainMath.of(latex)}" }
         }
         check("the editor opens in LaTeX") {
             val (text, cursor) = CalculatorInput.asLatex("\\sum_{n=1}^{∞}1÷n^2−πx", 13, 13)
@@ -455,25 +491,48 @@ class SmokeInstrumentation : Instrumentation() {
             }
             check("unfinished input is typeset") {
                 press(activity.window.decorView, "Clear all", "3", "Alternate functions", "Insert root with index")
-                waitForState(formula, "sqrt[3]", "")
+                waitForState(formula, "∛", "")
                 require("sqrt" in script(formula, "document.getElementById('formula').dataset.latex"))
                 press(activity.window.decorView, "2", "7", "Calculate")
-                waitForState(formula, "sqrt[3] 27", "3")
-                press(activity.window.decorView, "Algebra and calculus", "Rewriting expressions", "Matrices, series and integers", "Complex numbers, equations and data", "Main functions")
+                waitForState(formula, "∛27", "3")
+                press(activity.window.decorView, "Algebra and calculus", "Rewriting expressions", "Matrices, series and integers", "Complex numbers, equations and data", "Geometry, vectors and probability", "Curves, sequences and partial derivatives", "Pieces, intervals and tests", "Letters, systems and more matrices", "Main functions")
             }
             check("an equation shows its roots") {
                 press(activity.window.decorView, "Clear all", "Alternate functions", "Algebra and calculus")
                 press(activity.window.decorView, "Insert x", "Insert equals sign", "4", "Calculate")
                 waitForState(formula, "x=4", "x=4")
-                press(activity.window.decorView, "Rewriting expressions", "Matrices, series and integers", "Complex numbers, equations and data", "Main functions")
+                press(activity.window.decorView, "Rewriting expressions", "Matrices, series and integers", "Complex numbers, equations and data", "Geometry, vectors and probability", "Curves, sequences and partial derivatives", "Pieces, intervals and tests", "Letters, systems and more matrices", "Main functions")
             }
             check("a matrix is typeset with its result") {
                 press(activity.window.decorView, "Clear all", "Alternate functions", "Algebra and calculus", "Rewriting expressions", "Matrices, series and integers")
                 press(activity.window.decorView, "Insert 2 by 2 matrix", "1", "Parentheses", "2", "Parentheses", "3", "Parentheses", "4", "Parentheses")
                 press(activity.window.decorView, "Insert inverse", "Calculate")
-                val state = waitForState(formula, "[1, 2; 3, 4]^ -1", "[-2, 1; 3/2, -1/2]")
+                val state = waitForState(formula, "[1, 2; 3, 4]⁻¹", "[-2, 1; 3/2, -1/2]")
                 require(state.optDouble("answerRight") <= state.optDouble("viewport") + 1) { state.toString() }
-                press(activity.window.decorView, "Clear all", "Complex numbers, equations and data", "Main functions")
+                press(activity.window.decorView, "Clear all", "Complex numbers, equations and data", "Geometry, vectors and probability", "Curves, sequences and partial derivatives", "Pieces, intervals and tests", "Letters, systems and more matrices", "Main functions")
+            }
+            check("a value stays in its letter") {
+                CalculatorSettings(activity).stored = emptyMap()
+                press(activity.window.decorView, "Clear all", "Alternate functions", "Algebra and calculus", "Rewriting expressions", "Matrices, series and integers")
+                press(activity.window.decorView, "Complex numbers, equations and data", "Geometry, vectors and probability", "Curves, sequences and partial derivatives")
+                press(activity.window.decorView, "Pieces, intervals and tests", "Letters, systems and more matrices")
+                press(activity.window.decorView, "5", "Insert arrow to store in a letter", "Insert a", "Calculate")
+                waitForState(formula, "5→a", "5")
+                onUi {
+                    val found = ArrayList<View>()
+                    activity.window.decorView.findViewsWithText(found, activity.getString(R.string.stored_in, "a"), View.FIND_VIEWS_WITH_TEXT)
+                    require(found.any { it.isShown }) { "The letter is not named" }
+                }
+                press(activity.window.decorView, "Clear all", "Insert a", "Add", "1", "Calculate")
+                waitForState(formula, "a+1", "6")
+                press(activity.window.decorView, "Clear all", "2", "Insert a", "Insert arrow to store in a letter", "Insert a", "Calculate")
+                waitForState(formula, "2a→a", "10")
+                // Drawing the result again does not double the letter again.
+                press(activity.window.decorView, "Main functions", "Radians; switch to degrees", "Degrees; switch to radians")
+                waitForState(formula, "2a→a", "10")
+                require(CalculatorSettings(activity).stored == mapOf("a" to "10")) { CalculatorSettings(activity).stored.toString() }
+                CalculatorSettings(activity).stored = emptyMap()
+                press(activity.window.decorView, "Clear all")
             }
             check("a long calculation leaves the screen free") {
                 press(activity.window.decorView, "Clear all")

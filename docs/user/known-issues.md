@@ -94,17 +94,21 @@ drew no curve.
   written.
 - Matrices are limited to 6×6 and their powers to 100. An answer from `factor`, `divisors` or `totient` needs at most 40 digits with prime factors
   that can be found quickly; otherwise it is Too complex.
-- Assignments, vector products and the general gamma function are not implemented. Neither are functions
-  given in pieces: `\begin{cases}` is a system, and rows of values with their conditions are an error.
+- A letter keeps a number, a matrix or a single solution, never an expression with other letters.
+- `gamma(x)` and factorials between integers are exact at halves, such as `gamma(1/2) = √π`, and decimal elsewhere.
+- `diag` and `jordan` need real, exact eigenvalues.
+- [Functions by pieces](algebra.md#functions-by-pieces) take a single letter, with numbers in their
+  conditions. An equation with waves on an endless piece, which has endless solutions there, is Not supported.
+- `implicit(...)` takes equations in the letters x and y, and gives the first derivative only.
 - With complex numbers, limits, areas, factorials and rounding are Not supported. `csolve` takes
   polynomials and quotients of them.
 - [Differential equations](algebra.md#differential-equations) outside the listed kinds are Not supported.
 - Not everything has [steps](algebra.md#step-by-step): plain arithmetic, roots found by search and
   trigonometric calculus in degrees do not.
 - Not supported in [algebra and calculus](algebra.md): primitives without an
-  elementary form (e^(x²), sin(x)/x), though their areas are approximated;
-  series with waves or roots of the index, such as Σsin(n)/n, and those that converge
-  only for some x, such as Σxⁿ; inequalities that mix
+  elementary form (e^(x²), sin(x)/x), though their areas are approximated, and exact for
+  sin(x)/x from 0 to ∞; series with waves or roots of the index, such as Σsin(n)/n, unless their
+  signs alternate; power series other than Σp(n)xⁿ and Σxⁿ/n; inequalities that mix
   a wave with something that does not repeat, such as x·sin(x) > 0; `floor` of unknowns, and their factorials outside a sum.
 - Areas without an exact form are double-precision approximations without a proven
   error, and roots found by search cover only −100 to 100. Both are labelled.

@@ -28,8 +28,10 @@ above them. The complete palette is in `values/colors.xml` and
   have no serifs, like the icons beside them. Text is Regular; controls and titles
   are Medium.
 - Serifs are only for typeset formulas.
-- Fluvent has no ∛ or ∜ yet, so the root keys raise a number over its √. Glyphs it
-  lacks come from the system font.
+- Fluvent 1.110 has every character the interface shows, with ∛, ∜ and the Greek
+  letters. Only what is typed or pasted from elsewhere can come from the system font.
+- The root keys raise a number or a letter over √: at their size the 3 of ∛ is hard to
+  read and would not match ʸ√.
 - MathJax draws formulas and results in its own typeface, New Computer Modern.
 
 ## Composition

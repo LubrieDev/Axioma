@@ -43,6 +43,9 @@ class MathGlyphs(private val renderer: FormulaView) {
     }
 }
 
+/** The one word that the engine writes in a formula, in the language of the app. */
+fun Context.worded(latex: String) = latex.replace("\\text{otherwise}", "\\text{${getString(R.string.otherwise)}}")
+
 /** A formula drawn from a cached glyph, aligned to the end like calculator results unless [atStart]. */
 @SuppressLint("ViewConstructor")
 class MathView(
@@ -70,7 +73,8 @@ class MathView(
         setLatex(tex)
     }
 
-    fun setLatex(tex: String) {
+    fun setLatex(source: String) {
+        val tex = context.worded(source)
         latex = tex
         glyphs.request(tex) { value ->
             if (latex != tex) return@request

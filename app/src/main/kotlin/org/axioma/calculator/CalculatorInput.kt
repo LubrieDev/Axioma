@@ -7,6 +7,10 @@ object CalculatorInput {
 
     private const val LIMIT = 2048
 
+    /** Vectors of three entries in a row, the first of them with the cursor in it. */
+    private const val VECTOR = "\\begin{bmatrix}&&\\end{bmatrix}"
+    private const val VECTOR_AT = "\\begin{bmatrix}|&&\\end{bmatrix}"
+
     /**
      * What a key writes in LaTeX, with `|` where typing goes on. `( )` moves from
      * one place to the next, in the order the notation is read.
@@ -37,6 +41,19 @@ object CalculatorInput {
         "conj" to "conj(|)", "arg" to "arg(|)", "polar" to "polar(|)", "csolve" to "csolve(|)",
         "dsolve" to "dsolve(|)", "conic" to "conic(|)", "mean" to "mean(|)", "stdev" to "stdev(|)",
         "linreg" to "linreg(|)", "quadreg" to "quadreg(|)", "expreg" to "expreg(|)",
+        "triangle" to "triangle(|;;)", "quartiles" to "quartiles(|)",
+        "binompdf" to "binompdf(|;;)", "binomcdf" to "binomcdf(|;;)",
+        "normalcdf" to "normalcdf(|;)", "invnorm" to "invnorm(|)",
+        "dot" to "dot($VECTOR_AT;$VECTOR)", "cross" to "cross($VECTOR_AT;$VECTOR)", "norm" to "norm($VECTOR_AT)",
+        "charpoly" to "charpoly(|)", "diag" to "diag(|)", "nullspace" to "nullspace(|)",
+        "polar-curve" to "r=|", "curve" to "curve(|;)", "arclength" to "arclength(|;;)",
+        "grad" to "grad(|)", "implicit" to "implicit(|)", "partial-y" to "diff(|;y)", "seq" to "seq(|;;)",
+        "piecewise" to "piecewise(|;;)", "eval" to "eval(|;)",
+        "tcdf" to "tcdf(|;;)", "invt" to "invt(|;)",
+        "zinterval" to "zinterval(|;;;)", "tinterval" to "tinterval(|;;;)", "propinterval" to "propinterval(|;;)",
+        "system" to "x'=|;y'=", "lu" to "lu(|)", "qr" to "qr(|)", "jordan" to "jordan(|)", "gamma" to "\\Gamma(|)",
+        "sinreg" to "sinreg(|)", "logisticreg" to "logisticreg(|)",
+        "ztest" to "ztest(|;;;)", "ttest" to "ttest(|;;;)", "proptest" to "proptest(|;;)",
     ).mapValues { (_, value) -> Pair(value.substringBefore('|').replace('¦', '|'), value.substringAfter('|').replace('¦', '|')) }
 
     /** The equals sign of an equation, as opposed to the key that calculates. */
@@ -54,8 +71,17 @@ object CalculatorInput {
     /** `+/−`: changes the sign of the number or factor before the cursor. */
     const val NEGATE = "+/−"
 
+    /** `° ′ ″`: the sign that comes next in an angle such as 17°34′23″. */
+    const val ANGLE = "°′″"
+
+    private val AFTER_DEGREES = Regex("°[0-9]+$")
+    private val AFTER_MINUTES = Regex("°(?:[0-9]+′)[0-9]+(?:[.,][0-9]+)?$")
+
     /** `y′`, and one prime more after another. */
     const val PRIME = "y'"
+
+    /** `→`, before the letter that keeps the value. */
+    const val STORE = "→"
 
     private val UNIT = Regex("\\\\(?:begin|end)\\{[a-z]*\\}|\\\\(?:left|right)\\s*[|()\\[\\].]|\\\\,\\s*d[a-z]|\\\\[a-zA-Z]+\\s?|\\\\.|[\\uD800-\\uDBFF][\\uDC00-\\uDFFF]|[\\s\\S]")
 
@@ -73,7 +99,7 @@ object CalculatorInput {
 
     /** Units after which a new operand starts. */
     private fun opens(unit: String) = starts(unit) || separates(unit) || unit.trim() in listOf("\\to", "\\cdot", "\\times", "\\div") ||
-        unit.length == 1 && (operator(unit[0]) || unit[0] in ";=≠<>≤≥_")
+        unit.length == 1 && (operator(unit[0]) || unit[0] in ";=≠<>≤≥_→")
 
     /** Where the group that ends at index [end] starts. */
     private fun groupStart(units: List<String>, end: Int): Int {
@@ -106,14 +132,7 @@ object CalculatorInput {
     /** Keys that act on a finished result instead of starting a new expression. */
     @JvmStatic
     fun continues(key: String) = key == "%" || key == "!" || key in POWERS ||
-        key == INVERT || key == NEGATE || (key.length == 1 && operator(key[0]))
-
-    /** The source without the marks that only typesetting needs, for a screen reader. */
-    @JvmStatic
-    fun spoken(source: String) = source.replace(Regex("\\\\begin\\{[a-z]*\\}"), "[")
-        .replace(Regex("\\\\end\\{[a-z]*\\}"), "]").replace("\\\\", "; ").replace("&", ", ")
-        .replace(Regex("\\\\(?:left|right|,)"), " ").replace(Regex("(?<![a-zA-Z0-9])\\\\"), "").replace(Regex("[\\\\{}$]"), " ")
-        .replace(Regex("\\s+"), " ").replace(" (", "(").trim()
+        key == INVERT || key == NEGATE || key == ANGLE || key == STORE || (key.length == 1 && operator(key[0]))
 
     /** Where the factor that ends at the end of [text] starts: after the last operator or open bracket. */
     private fun factorStart(text: String): Int {
@@ -141,7 +160,10 @@ object CalculatorInput {
         return true
     }
 
-    private val NEXT_PLACE = Regex("^(?:&|\\\\\\\\|\\\\end\\{[a-z]*\\}|\\}\\^\\{|\\]\\{|\\}\\{|\\}|\\\\right\\||\\\\,\\s*d[a-z])")
+    /** What separates two arguments, or an equation from the start of the next one in a system template. */
+    private val NEXT_ARGUMENT = Regex("^;(?:y'=)?")
+
+    private val NEXT_PLACE = Regex("^(?:&|;y'=|\\\\\\\\|\\\\end\\{[a-z]*\\}(?:;\\\\begin\\{[a-z]*\\})?|\\}\\^\\{|\\]\\{|\\}\\{|\\}|\\\\right\\||\\\\,\\s*d[a-z])")
 
     /** How far the next place of a template is, or 0 when the cursor is not at the end of one. */
     private fun toNextPlace(prefix: String, suffix: String): Int {
@@ -276,7 +298,14 @@ object CalculatorInput {
                 return if (result.length > LIMIT) Edit(text, from) else Edit(result, result.length)
             }
             key == INVERT -> insert = if (operand) "×1÷" else "1÷"
+            key == STORE && (!operand || STORE in text) -> return Edit(text, from)
             key == EQUALS -> insert = "="
+            key == ANGLE -> insert = when {
+                AFTER_DEGREES.containsMatchIn(prefix) -> "′"
+                AFTER_MINUTES.containsMatchIn(prefix) -> "″"
+                operand && prefix.last() !in "°′″" -> "°"
+                else -> return Edit(text, from)
+            }
             key == PRIME && Regex("y'+$").containsMatchIn(prefix) -> insert = "'"
             key.length > 1 && key[0].isDigit() -> insert = if (operand) "×$key" else key
             key == ROOT -> {
@@ -297,6 +326,8 @@ object CalculatorInput {
                 if (open && operand && closed && (suffix.startsWith(")") || suffix.startsWith(";"))) return Edit(text, from + 1)
                 insert = if (open && operand) ")" else "("
             }
+            // A template already has its separators, so the key steps over the next one.
+            key == ";" && suffix.startsWith(";") && operand -> return Edit(text, from + NEXT_ARGUMENT.find(suffix)!!.value.length)
             key == "." -> {
                 var number = prefix.length
                 while (number > 0 && (prefix[number - 1] in '0'..'9' || prefix[number - 1] in ".,")) number--

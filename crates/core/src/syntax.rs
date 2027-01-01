@@ -39,6 +39,12 @@ pub enum Function {
     Arsinh,
     Arcosh,
     Artanh,
+    Coth,
+    Sech,
+    Csch,
+    Arcoth,
+    Arsech,
+    Arcsch,
     Floor,
     Ceil,
     Round,
@@ -94,13 +100,55 @@ pub enum Operation {
     Rank,
     Reduced,
     Eigenvalues,
+    Dot,
+    Cross,
+    Norm,
+    CharacteristicPolynomial,
+    NullSpace,
+    Diagonalize,
+    /// PA = LU, A = QR and A = PJP⁻¹.
+    Triangular,
+    Orthogonal,
+    Jordan,
+    /// Γ(x), which is (x − 1)! for whole numbers.
+    Gamma,
+    /// dy/dx of the curve that an equation in x and y draws.
+    Implicit,
+    /// The partial derivatives, as a column.
+    Gradient,
+    /// Of y = f(x), or of the path (x(t); y(t)).
+    ArcLength,
+    /// The terms from one value of the letter to another.
+    Sequence,
+    /// A path (x(t); y(t)) to draw.
+    Path,
     Conjugate,
     RealPart,
     ImaginaryPart,
     Argument,
     Polar,
+    /// An angle in degrees, minutes and seconds.
+    Sexagesimal,
     ComplexSolve,
     Conic,
+    /// The rest of a triangle from three of its parts.
+    Triangle,
+    /// Of exactly k successes, or of at most k when `true`.
+    BinomialChance(bool),
+    NormalArea,
+    /// The value with a given area of the normal curve to its left.
+    NormalPoint,
+    Quartiles,
+    Piecewise,
+    ValueAt,
+    StudentArea,
+    StudentPoint,
+    ZInterval,
+    TInterval,
+    ProportionInterval,
+    ZTest,
+    TTest,
+    ProportionTest,
     Mean,
     Median,
     Mode,
@@ -120,6 +168,10 @@ pub enum Model {
     Exponential,
     Logarithmic,
     Power,
+    /// a·sin(bx + c) + d
+    Sinusoidal,
+    /// c/(1 + a·e^(−bx))
+    Logistic,
 }
 
 /// More data than the nodes of an input allow.
@@ -127,8 +179,10 @@ const MAX_DATA: usize = 256;
 
 impl Operation {
     fn takes_matrix(self) -> bool {
-        use Operation::{Determinant, Eigenvalues, Rank, Reduced, Trace};
-        matches!(self, Determinant | Trace | Rank | Reduced | Eigenvalues) || self.takes_data()
+        use Operation::*;
+        matches!(self, Determinant | Trace | Rank | Reduced | Eigenvalues | Dot | Cross | Norm)
+            || matches!(self, CharacteristicPolynomial | NullSpace | Diagonalize | Triangular | Orthogonal | Jordan)
+            || self.takes_data()
     }
 
     /// Whether it writes an expression in another way.
@@ -140,14 +194,14 @@ impl Operation {
 
     /// Whether it works on a list of numbers.
     pub fn takes_data(self) -> bool {
-        use Operation::{Deviation, Mean, Median, Mode, Regression, Variance};
-        matches!(self, Mean | Median | Mode | Variance(_) | Deviation(_) | Regression(_))
+        use Operation::{Deviation, Mean, Median, Mode, Quartiles, Regression, Variance};
+        matches!(self, Mean | Median | Mode | Quartiles | Variance(_) | Deviation(_) | Regression(_))
     }
 
     /// Whether an argument may be an equation.
     fn takes_relation(self) -> bool {
         use Operation::{ComplexSolve, Conic, DifferentialSolve, Solve};
-        matches!(self, Solve | ComplexSolve | Conic | DifferentialSolve)
+        matches!(self, Solve | ComplexSolve | Conic | DifferentialSolve | Operation::Piecewise | Operation::Implicit)
     }
 
     /// The fewest and most arguments, without the optional variable.
@@ -170,16 +224,33 @@ impl Operation {
             Operation::Congruences => (2, 32),
             Operation::Continued | Operation::Convergents => (1, 2),
             Operation::Determinant | Operation::Trace | Operation::Rank => (1, 1),
-            Operation::Reduced | Operation::Eigenvalues => (1, 1),
+            Operation::Reduced | Operation::Eigenvalues | Operation::Norm => (1, 1),
+            Operation::CharacteristicPolynomial | Operation::NullSpace | Operation::Diagonalize => (1, 1),
+            Operation::Triangular | Operation::Orthogonal | Operation::Jordan | Operation::Gamma => (1, 1),
+            Operation::Dot | Operation::Cross => (2, 2),
+            Operation::Implicit | Operation::Gradient => (1, 3),
+            Operation::ArcLength => (3, 4),
+            Operation::Sequence => (3, 3),
+            Operation::Path => (2, 4),
             Operation::Conjugate | Operation::RealPart | Operation::ImaginaryPart => (1, 1),
             Operation::Argument | Operation::Polar | Operation::ComplexSolve | Operation::Conic => (1, 1),
-            Operation::DifferentialSolve => (1, 3),
+            Operation::Sexagesimal => (1, 1),
+            Operation::Triangle | Operation::BinomialChance(_) => (3, 3),
+            Operation::NormalArea => (2, 4),
+            Operation::NormalPoint => (1, 3),
+            Operation::Quartiles => (1, MAX_DATA),
+            Operation::Piecewise => (2, 16),
+            Operation::ValueAt => (2, 2),
+            Operation::StudentPoint => (2, 2),
+            Operation::StudentArea | Operation::ProportionInterval | Operation::ProportionTest => (3, 3),
+            Operation::ZInterval | Operation::TInterval | Operation::ZTest | Operation::TTest => (4, 4),
+            Operation::DifferentialSolve => (1, 4),
             Operation::Mean | Operation::Median | Operation::Mode => (1, MAX_DATA),
             Operation::Variance(_) | Operation::Deviation(_) | Operation::Regression(_) => (1, MAX_DATA),
         }
     }
 
-    fn binds_variable(self) -> bool {
+    pub fn binds_variable(self) -> bool {
         matches!(
             self,
             Operation::Derivative
@@ -236,12 +307,44 @@ impl Operation {
             Operation::Rank => "rank",
             Operation::Reduced => "rref",
             Operation::Eigenvalues => "eig",
+            Operation::Dot => "dot",
+            Operation::Cross => "cross",
+            Operation::Norm => "norm",
+            Operation::CharacteristicPolynomial => "charpoly",
+            Operation::NullSpace => "nullspace",
+            Operation::Diagonalize => "diag",
+            Operation::Triangular => "lu",
+            Operation::Orthogonal => "qr",
+            Operation::Jordan => "jordan",
+            Operation::Gamma => "gamma",
+            Operation::Implicit => "implicit",
+            Operation::Gradient => "grad",
+            Operation::ArcLength => "arclength",
+            Operation::Sequence => "seq",
+            Operation::Path => "curve",
             Operation::Conjugate => "conj",
             Operation::RealPart => "re",
             Operation::ImaginaryPart => "im",
             Operation::Argument => "arg",
             Operation::Polar => "polar",
+            Operation::Sexagesimal => "dms",
             Operation::ComplexSolve => "csolve",
+            Operation::Triangle => "triangle",
+            Operation::BinomialChance(false) => "binompdf",
+            Operation::BinomialChance(true) => "binomcdf",
+            Operation::NormalArea => "normalcdf",
+            Operation::NormalPoint => "invnorm",
+            Operation::Quartiles => "quartiles",
+            Operation::Piecewise => "piecewise",
+            Operation::ValueAt => "eval",
+            Operation::StudentArea => "tcdf",
+            Operation::StudentPoint => "invt",
+            Operation::ZInterval => "zinterval",
+            Operation::TInterval => "tinterval",
+            Operation::ProportionInterval => "propinterval",
+            Operation::ZTest => "ztest",
+            Operation::TTest => "ttest",
+            Operation::ProportionTest => "proptest",
             Operation::Conic => "conic",
             Operation::Mean => "mean",
             Operation::Median => "median",
@@ -256,6 +359,8 @@ impl Operation {
             Operation::Regression(Model::Exponential) => "expreg",
             Operation::Regression(Model::Logarithmic) => "logreg",
             Operation::Regression(Model::Power) => "powreg",
+            Operation::Regression(Model::Sinusoidal) => "sinreg",
+            Operation::Regression(Model::Logistic) => "logisticreg",
             Operation::DifferentialSolve => "dsolve",
         }
     }
@@ -289,10 +394,14 @@ const SPARSE: &str = "ghjlmqrsw";
 /// y′ and y″ in a differential equation, each a letter of its own.
 pub const FIRST: char = 'ẏ';
 pub const SECOND: char = 'ÿ';
+pub const THIRD: char = 'ỳ';
+/// x′, by t, in a system with y′.
+pub const ACROSS: char = 'ẋ';
 /// The constants of a general solution, which no input can name.
 /// They sort before every letter, so they are written first.
 pub const ONE: char = '\u{1}';
 pub const TWO: char = '\u{2}';
+pub const THREE: char = '\u{3}';
 
 /// Greek letters that stand for unknowns, with their LaTeX names.
 const GREEK: &[(char, &str)] = &[
@@ -314,9 +423,10 @@ const GREEK: &[(char, &str)] = &[
 /// How LaTeX writes an unknown.
 pub fn letter_latex(letter: char) -> String {
     match letter {
-        FIRST | SECOND => return letter_text(letter),
+        FIRST | SECOND | THIRD | ACROSS => return letter_text(letter),
         ONE => return "C_{1}".into(),
         TWO => return "C_{2}".into(),
+        THREE => return "C_{3}".into(),
         _ => {}
     }
     match GREEK.iter().find(|(greek, _)| *greek == letter) {
@@ -328,9 +438,12 @@ pub fn letter_latex(letter: char) -> String {
 pub fn letter_text(letter: char) -> String {
     match letter {
         FIRST => "y'".into(),
+        ACROSS => "x'".into(),
         SECOND => "y''".into(),
+        THIRD => "y'''".into(),
         ONE => "C₁".into(),
         TWO => "C₂".into(),
+        THREE => "C₃".into(),
         _ => letter.to_string(),
     }
 }
@@ -365,6 +478,9 @@ impl Function {
             Function::Sinh => Some(Function::Arsinh),
             Function::Cosh => Some(Function::Arcosh),
             Function::Tanh => Some(Function::Artanh),
+            Function::Coth => Some(Function::Arcoth),
+            Function::Sech => Some(Function::Arsech),
+            Function::Csch => Some(Function::Arcsch),
             _ => None,
         }
     }
@@ -388,6 +504,8 @@ pub enum Product {
 pub enum Quotient {
     Slash,
     Obelus,
+    /// The colon of a ratio, as in 2:3 = 4:x.
+    Colon,
     Fraction,
 }
 
@@ -415,6 +533,12 @@ pub enum Node {
     Infinity,
     /// An angle in degrees whatever the unit in use.
     Degrees(Box<Node>),
+    /// 17°34'23".
+    Sexagesimal {
+        degrees: Number,
+        minutes: Option<Number>,
+        seconds: Option<Number>,
+    },
     Call {
         operation: Operation,
         variable: Option<char>,
@@ -462,7 +586,7 @@ impl Node {
     pub fn children(&self) -> Vec<&Node> {
         match self {
             Node::Number(_) | Node::Constant(_) | Node::Variable(_) | Node::Imaginary => Vec::new(),
-            Node::Infinity | Node::Hole => Vec::new(),
+            Node::Infinity | Node::Hole | Node::Sexagesimal { .. } => Vec::new(),
             Node::Degrees(a)
             | Node::Group(a, _)
             | Node::Open(a, _)
@@ -511,52 +635,73 @@ impl Node {
         if value < 0 { Node::Negate(Box::new(number)) } else { number }
     }
 
+    /// The same node with each child changed, told apart by its place.
+    pub fn rebuilt(&self, change: &mut dyn FnMut(usize, &Node) -> Result<Node>) -> Result<Node> {
+        let mut place = 0;
+        let mut go = |node: &Node| {
+            place += 1;
+            change(place - 1, node)
+        };
+        let mut boxed = |node: &Node| go(node).map(Box::new);
+        Ok(match self {
+            Node::Degrees(a) => Node::Degrees(boxed(a)?),
+            Node::Group(a, bracket) => Node::Group(boxed(a)?, *bracket),
+            Node::Negate(a) => Node::Negate(boxed(a)?),
+            Node::Plus(a) => Node::Plus(boxed(a)?),
+            Node::Percent(a) => Node::Percent(boxed(a)?),
+            Node::Factorial(a) => Node::Factorial(boxed(a)?),
+            Node::DoubleFactorial(a) => Node::DoubleFactorial(boxed(a)?),
+            Node::Transpose(a) => Node::Transpose(boxed(a)?),
+            Node::Apply(function, a) => Node::Apply(*function, boxed(a)?),
+            Node::Add(a, b) => Node::Add(boxed(a)?, boxed(b)?),
+            Node::Subtract(a, b) => Node::Subtract(boxed(a)?, boxed(b)?),
+            Node::Multiply(a, b, style) => Node::Multiply(boxed(a)?, boxed(b)?, *style),
+            Node::Divide(a, b, style) => Node::Divide(boxed(a)?, boxed(b)?, *style),
+            Node::Power(a, b) => Node::Power(boxed(a)?, boxed(b)?),
+            Node::Compare(a, relation, b) => Node::Compare(boxed(a)?, *relation, boxed(b)?),
+            Node::Chain(first, rest) => {
+                let first = boxed(first)?;
+                let rest = rest.iter().map(|(relation, node)| Ok((*relation, *boxed(node)?)));
+                Node::Chain(first, rest.collect::<Result<_>>()?)
+            }
+            Node::System(items) => Node::System(items.iter().map(go).collect::<Result<_>>()?),
+            Node::Matrix { rows, cells } => {
+                Node::Matrix { rows: *rows, cells: cells.iter().map(go).collect::<Result<_>>()? }
+            }
+            Node::Log { base, argument } => {
+                Node::Log { base: base.as_ref().map(|base| boxed(base)).transpose()?, argument: boxed(argument)? }
+            }
+            Node::Root { index, radicand } => Node::Root { index: boxed(index)?, radicand: boxed(radicand)? },
+            Node::Call { operation, variable, side, arguments } => Node::Call {
+                operation: *operation,
+                variable: *variable,
+                side: *side,
+                arguments: arguments.iter().map(go).collect::<Result<_>>()?,
+            },
+            other => other.clone(),
+        })
+    }
+
     /// The same input with something in place of a letter that is not bound.
     pub fn with_letter(&self, name: char, value: &Node) -> Node {
-        let go = |node: &Node| Box::new(node.with_letter(name, value));
-        let all = |nodes: &[Node]| nodes.iter().map(|node| *go(node)).collect::<Vec<_>>();
-        match self {
-            Node::Variable(letter) if *letter == name => Node::Group(Box::new(value.clone()), Bracket::Round),
-            Node::Degrees(a) => Node::Degrees(go(a)),
-            Node::Group(a, bracket) => Node::Group(go(a), *bracket),
-            Node::Negate(a) => Node::Negate(go(a)),
-            Node::Plus(a) => Node::Plus(go(a)),
-            Node::Percent(a) => Node::Percent(go(a)),
-            Node::Factorial(a) => Node::Factorial(go(a)),
-            Node::DoubleFactorial(a) => Node::DoubleFactorial(go(a)),
-            Node::Transpose(a) => Node::Transpose(go(a)),
-            Node::Apply(function, a) => Node::Apply(*function, go(a)),
-            Node::Add(a, b) => Node::Add(go(a), go(b)),
-            Node::Subtract(a, b) => Node::Subtract(go(a), go(b)),
-            Node::Multiply(a, b, style) => Node::Multiply(go(a), go(b), *style),
-            Node::Divide(a, b, style) => Node::Divide(go(a), go(b), *style),
-            Node::Power(a, b) => Node::Power(go(a), go(b)),
-            Node::Compare(a, relation, b) => Node::Compare(go(a), *relation, go(b)),
-            Node::Chain(first, rest) => {
-                Node::Chain(go(first), rest.iter().map(|(relation, node)| (*relation, *go(node))).collect())
-            }
-            Node::System(items) => Node::System(all(items)),
-            Node::Matrix { rows, cells } => Node::Matrix { rows: *rows, cells: all(cells) },
-            Node::Log { base, argument } => {
-                Node::Log { base: base.as_ref().map(|base| go(base)), argument: go(argument) }
-            }
-            Node::Root { index, radicand } => Node::Root { index: go(index), radicand: go(radicand) },
-            Node::Call { operation, variable, side, arguments } => {
-                // The limits of a sum are outside the reach of its letter.
-                let bound = *variable == Some(name);
-                let arguments = arguments.iter().enumerate();
-                let arguments = arguments.map(|(i, node)| if bound && i == 0 { node.clone() } else { *go(node) });
-                Node::Call { operation: *operation, variable: *variable, side: *side, arguments: arguments.collect() }
-            }
-            other => other.clone(),
+        if *self == Node::Variable(name) {
+            return Node::Group(Box::new(value.clone()), Bracket::Round);
         }
+        // The limits of a sum are outside the reach of its letter.
+        let bound = matches!(self, Node::Call { variable, .. } if *variable == Some(name));
+        let changed = self.rebuilt(&mut |place, node| {
+            Ok(if bound && place == 0 { node.clone() } else { node.with_letter(name, value) })
+        });
+        changed.expect("no change fails")
     }
 
     pub fn free_variables(&self) -> Vec<char> {
         let bound = match self {
             Node::Call { operation, variable, arguments, .. }
-                if matches!(operation, Operation::Sum | Operation::Product | Operation::Limit)
-                    || *operation == Operation::Integral && arguments.len() > 1 =>
+                if matches!(
+                    operation,
+                    Operation::Sum | Operation::Product | Operation::Limit | Operation::Sequence
+                ) || *operation == Operation::Integral && arguments.len() > 1 =>
             {
                 Some(variable.unwrap_or_else(|| main_variable(&arguments[0])))
             }
@@ -600,6 +745,9 @@ enum Token {
     Imaginary,
     Infinity,
     Degree,
+    /// The `34'` and `23"` of 17°34'23".
+    Minutes(Number),
+    Seconds(Number),
     Function(Function),
     Operation(Operation),
     Relation(Relation),
@@ -652,7 +800,7 @@ struct Lexeme {
     command: bool,
 }
 
-static NAMES: [(&str, Token); 107] = [
+static NAMES: [(&str, Token); 157] = [
     ("sin", Token::Function(Function::Sin)),
     ("cos", Token::Function(Function::Cos)),
     ("tan", Token::Function(Function::Tan)),
@@ -683,6 +831,18 @@ static NAMES: [(&str, Token); 107] = [
     ("asinh", Token::Function(Function::Arsinh)),
     ("acosh", Token::Function(Function::Arcosh)),
     ("atanh", Token::Function(Function::Artanh)),
+    ("coth", Token::Function(Function::Coth)),
+    ("sech", Token::Function(Function::Sech)),
+    ("csch", Token::Function(Function::Csch)),
+    ("arccoth", Token::Function(Function::Arcoth)),
+    ("arcsech", Token::Function(Function::Arsech)),
+    ("arccsch", Token::Function(Function::Arcsch)),
+    ("arcoth", Token::Function(Function::Arcoth)),
+    ("arsech", Token::Function(Function::Arsech)),
+    ("arcsch", Token::Function(Function::Arcsch)),
+    ("acoth", Token::Function(Function::Arcoth)),
+    ("asech", Token::Function(Function::Arsech)),
+    ("acsch", Token::Function(Function::Arcsch)),
     ("sqrt", Token::Function(Function::Sqrt)),
     ("abs", Token::Function(Function::Abs)),
     ("exp", Token::Function(Function::Exp)),
@@ -732,15 +892,51 @@ static NAMES: [(&str, Token); 107] = [
     ("rank", Token::Operation(Operation::Rank)),
     ("rref", Token::Operation(Operation::Reduced)),
     ("eig", Token::Operation(Operation::Eigenvalues)),
+    ("dot", Token::Operation(Operation::Dot)),
+    ("cross", Token::Operation(Operation::Cross)),
+    ("norm", Token::Operation(Operation::Norm)),
+    ("charpoly", Token::Operation(Operation::CharacteristicPolynomial)),
+    ("nullspace", Token::Operation(Operation::NullSpace)),
+    ("diag", Token::Operation(Operation::Diagonalize)),
+    ("lu", Token::Operation(Operation::Triangular)),
+    ("qr", Token::Operation(Operation::Orthogonal)),
+    ("jordan", Token::Operation(Operation::Jordan)),
+    ("gamma", Token::Operation(Operation::Gamma)),
+    ("implicit", Token::Operation(Operation::Implicit)),
+    ("grad", Token::Operation(Operation::Gradient)),
+    ("arclength", Token::Operation(Operation::ArcLength)),
+    ("seq", Token::Operation(Operation::Sequence)),
+    ("curve", Token::Operation(Operation::Path)),
     ("trace", Token::Operation(Operation::Trace)),
     ("conj", Token::Operation(Operation::Conjugate)),
     ("re", Token::Operation(Operation::RealPart)),
     ("im", Token::Operation(Operation::ImaginaryPart)),
     ("arg", Token::Operation(Operation::Argument)),
     ("polar", Token::Operation(Operation::Polar)),
+    ("dms", Token::Operation(Operation::Sexagesimal)),
     ("csolve", Token::Operation(Operation::ComplexSolve)),
     ("croots", Token::Operation(Operation::ComplexSolve)),
     ("conic", Token::Operation(Operation::Conic)),
+    ("triangle", Token::Operation(Operation::Triangle)),
+    ("triangulo", Token::Operation(Operation::Triangle)),
+    ("binompdf", Token::Operation(Operation::BinomialChance(false))),
+    ("binomcdf", Token::Operation(Operation::BinomialChance(true))),
+    ("normalcdf", Token::Operation(Operation::NormalArea)),
+    ("invnorm", Token::Operation(Operation::NormalPoint)),
+    ("quartiles", Token::Operation(Operation::Quartiles)),
+    ("cuartiles", Token::Operation(Operation::Quartiles)),
+    ("piecewise", Token::Operation(Operation::Piecewise)),
+    ("trozos", Token::Operation(Operation::Piecewise)),
+    ("eval", Token::Operation(Operation::ValueAt)),
+    ("evaluar", Token::Operation(Operation::ValueAt)),
+    ("tcdf", Token::Operation(Operation::StudentArea)),
+    ("invt", Token::Operation(Operation::StudentPoint)),
+    ("zinterval", Token::Operation(Operation::ZInterval)),
+    ("tinterval", Token::Operation(Operation::TInterval)),
+    ("propinterval", Token::Operation(Operation::ProportionInterval)),
+    ("ztest", Token::Operation(Operation::ZTest)),
+    ("ttest", Token::Operation(Operation::TTest)),
+    ("proptest", Token::Operation(Operation::ProportionTest)),
     ("mean", Token::Operation(Operation::Mean)),
     ("median", Token::Operation(Operation::Median)),
     ("mode", Token::Operation(Operation::Mode)),
@@ -754,6 +950,8 @@ static NAMES: [(&str, Token); 107] = [
     ("expreg", Token::Operation(Operation::Regression(Model::Exponential))),
     ("logreg", Token::Operation(Operation::Regression(Model::Logarithmic))),
     ("powreg", Token::Operation(Operation::Regression(Model::Power))),
+    ("sinreg", Token::Operation(Operation::Regression(Model::Sinusoidal))),
+    ("logisticreg", Token::Operation(Operation::Regression(Model::Logistic))),
     ("dsolve", Token::Operation(Operation::DifferentialSolve)),
     ("root", Token::Root),
     ("log", Token::Log),
@@ -796,6 +994,35 @@ fn is_piecewise(chars: &[char]) -> bool {
     })
 }
 
+/// The rows of a pasted `cases` as `piecewise(…)`, and how many characters they
+/// took. Words such as "if" and "otherwise" are left out.
+fn piecewise_call(chars: &[char]) -> Option<(String, usize)> {
+    const END: &str = "\\end{cases}";
+    let text: String = chars.iter().collect();
+    let body = &text[..text.find(END)?];
+    let mut parts = Vec::new();
+    for row in body.split("\\\\").filter(|row| !row.trim().is_empty()) {
+        let (value, condition) = row.split_once('&').unwrap_or((row, ""));
+        parts.push(value.trim().trim_end_matches(',').to_owned());
+        let condition = without_words(condition)?;
+        if !condition.is_empty() {
+            parts.push(condition);
+        }
+    }
+    Some((format!("piecewise({})", parts.join(";")), body.chars().count() + END.len()))
+}
+
+fn without_words(cell: &str) -> Option<String> {
+    let mut left = cell.to_owned();
+    for command in ["\\text{", "\\mbox{", "\\textrm{"] {
+        while let Some(at) = left.find(command) {
+            let end = at + left[at..].find('}')?;
+            left.replace_range(at..=end, " ");
+        }
+    }
+    Some(left.trim().trim_end_matches([',', '.']).trim().to_owned())
+}
+
 /// A function given in pieces, to show it as written although it has no answer.
 pub fn pieces(source: &str) -> Option<String> {
     let body = source.trim().strip_prefix("\\begin{cases}")?;
@@ -810,16 +1037,21 @@ pub fn pieces(source: &str) -> Option<String> {
 fn scales_a_function(rest: &str, bound: &[char]) -> bool {
     let mut letters = rest.chars();
     letters.next().is_some_and(|first| SPARSE.contains(first))
-        && matches!(leading_name(letters.as_str(), bound), Some((_, Token::Function(_))))
+        && matches!(leading_name(letters.as_str(), false, bound), Some((_, Token::Function(_))))
 }
 
 fn superscript(c: char) -> Option<char> {
     "⁰¹²³⁴⁵⁶⁷⁸⁹".chars().position(|s| s == c).and_then(|n| char::from_digit(n as u32, 10))
 }
 
-/// The longest name that a run of letters starts with. A bound r keeps `tr` and `re` products.
-fn leading_name(run: &str, bound: &[char]) -> Option<&'static (&'static str, Token)> {
-    let fits = |name: &str| run.starts_with(name) && !(matches!(name, "tr" | "re") && bound.contains(&'r'));
+/// The longest name that a run of letters starts with. A bound r keeps `tr` and `re` products,
+/// and `lu` and `qr` are products unless a bracket follows.
+fn leading_name(run: &str, called: bool, bound: &[char]) -> Option<&'static (&'static str, Token)> {
+    let fits = |name: &str| {
+        run.starts_with(name)
+            && !(matches!(name, "tr" | "re") && bound.contains(&'r'))
+            && (!matches!(name, "lu" | "qr") || called && run == name)
+    };
     NAMES.iter().filter(|(name, _)| fits(name)).max_by_key(|(name, _)| name.len())
 }
 
@@ -828,7 +1060,7 @@ fn leading_name(run: &str, bound: &[char]) -> Option<&'static (&'static str, Tok
 fn known_letters(run: &str, short: bool, called: bool, bound: &[char]) -> bool {
     let mut rest = run;
     while let Some(first) = rest.chars().next() {
-        let name = leading_name(rest, bound).map(|(name, _)| name.len());
+        let name = leading_name(rest, called, bound).map(|(name, _)| name.len());
         let differential = first == 'd' && (rest.len() <= 2 || !called);
         rest = match name {
             Some(length) => &rest[length..],
@@ -1046,7 +1278,13 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
                     };
                     i = end;
                     if name == "begin" && text == "cases" && is_piecewise(&chars[i..]) {
-                        return Err(EvaluationError::about(start, SyntaxIssue::UnsupportedCommand, "\\begin{cases}"));
+                        let (call, used) = piecewise_call(&chars[i..]).ok_or_else(|| {
+                            EvaluationError::about(start, SyntaxIssue::UnsupportedCommand, "\\begin{cases}")
+                        })?;
+                        let inner = tokenize(&call)?;
+                        let inner = inner.into_iter().filter(|lexeme| lexeme.token != Token::End);
+                        tokens.extend(inner.map(|lexeme| Lexeme { position: start, ..lexeme }));
+                        i += used;
                     }
                     // The last line may end like the others.
                     if name == "end" && tokens.last().is_some_and(|last| last.token == Token::Semicolon) {
@@ -1116,6 +1354,7 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
                 "to" | "rightarrow" => Token::Arrow,
                 "infty" => Token::Infinity,
                 "det" => Token::Operation(Operation::Determinant),
+                "partial" => Token::Differential,
                 "top" | "intercal" => Token::Transpose,
                 "circ" | "degree" => Token::Degree,
                 "le" | "leq" | "leqslant" => Token::Relation(Relation::LessEqual),
@@ -1126,6 +1365,7 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
                 "gt" => Token::Relation(Relation::Greater),
                 "int" => Token::Operation(Operation::Integral),
                 "sum" => Token::Operation(Operation::Sum),
+                "Gamma" => Token::Operation(Operation::Gamma),
                 "prod" => Token::Operation(Operation::Product),
                 "lim" => Token::Operation(Operation::Limit),
                 "gcd" => Token::Operation(Operation::Gcd),
@@ -1157,6 +1397,9 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
                 "sinh" => Token::Function(Function::Sinh),
                 "cosh" => Token::Function(Function::Cosh),
                 "tanh" => Token::Function(Function::Tanh),
+                "coth" => Token::Function(Function::Coth),
+                "sech" => Token::Function(Function::Sech),
+                "csch" => Token::Function(Function::Csch),
                 "ln" => Token::Function(Function::Ln),
                 "exp" => Token::Function(Function::Exp),
                 "log" => Token::Log,
@@ -1198,7 +1441,7 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
             // `esin` reads as e·sin and `pie` as π·e.
             while i < end {
                 let rest: String = chars[i..end].iter().collect::<String>().to_ascii_lowercase();
-                let Some((name, token)) = leading_name(&rest, &bound) else {
+                let Some((name, token)) = leading_name(&rest, called, &bound) else {
                     let sparse = SPARSE.contains(chars[i]) && (short || scales_a_function(&rest, &bound));
                     let letter = VARIABLES.contains(chars[i]) || sparse;
                     if (letter || bound.contains(&chars[i])) && known_letters(&rest, short, called, &bound) {
@@ -1234,7 +1477,15 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
             }
             continue;
         }
-        if matches!(c, '\'' | '’' | '′' | '″') {
+        if matches!(c, '\'' | '’' | '′' | '″' | '"' | '”') {
+            let double = matches!(c, '″' | '"' | '”') || c == '\'' && chars.get(i + 1) == Some(&'\'');
+            if let Some(used) = sexagesimal(&mut tokens, double) {
+                i += if used && c == '\'' { 2 } else { 1 };
+                continue;
+            }
+            if matches!(c, '"' | '”') {
+                return Err(EvaluationError::about(start, SyntaxIssue::UnsupportedSymbol, c));
+            }
             let marks = if c == '″' { 2 } else { 1 };
             if !prime(&mut tokens, marks) {
                 return Err(EvaluationError::about(start, SyntaxIssue::UnsupportedSymbol, c));
@@ -1275,6 +1526,7 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
             '≥' => Token::Relation(Relation::GreaterEqual),
             '∞' => Token::Infinity,
             '°' => Token::Degree,
+            '∂' => Token::Differential,
             '→' => Token::Arrow,
             '⌊' => Token::OpenStep(Function::Floor),
             '⌋' => Token::CloseStep(Function::Floor),
@@ -1283,12 +1535,20 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
             '∫' => Token::Operation(Operation::Integral),
             '∑' | 'Σ' => Token::Operation(Operation::Sum),
             '∏' => Token::Operation(Operation::Product),
+            'Γ' => Token::Operation(Operation::Gamma),
             '+' => Token::Plus,
             '-' | '−' | '–' => Token::Minus,
             '*' | '·' | '⋅' => Token::Times(Product::Dot),
             '×' => Token::Times(Product::Times),
             '/' => Token::Divide(Quotient::Slash),
             '÷' => Token::Divide(Quotient::Obelus),
+            // 2:3 :: 4:6 states a proportion.
+            ':' | '∷' if c == '∷' || chars.get(i + 1) == Some(&':') => {
+                push(&mut tokens, Token::Relation(Relation::Equal), start);
+                i += if c == '∷' { 1 } else { 2 };
+                continue;
+            }
+            ':' | '∶' => Token::Divide(Quotient::Colon),
             '^' => Token::Caret,
             '%' => Token::Percent,
             '!' if chars.get(i + 1) == Some(&'!') => {
@@ -1325,10 +1585,38 @@ fn tokenize(source: &str) -> Result<Vec<Lexeme>> {
     Ok(tokens)
 }
 
-/// Turns the y just read into y′, and y′ into y″.
+/// Turns the number just read into the minutes or seconds of an angle, when it
+/// follows its degrees. Returns whether the mark was the double one.
+fn sexagesimal(tokens: &mut [Lexeme], double: bool) -> Option<bool> {
+    let [before @ .., last] = tokens else { return None };
+    let Token::Number(number) = &last.token else { return None };
+    let mut before = before.iter().rev().map(|lexeme| &lexeme.token);
+    let mut previous = before.next();
+    // 17^{\circ}34'
+    if previous == Some(&Token::Close(Bracket::Brace)) {
+        previous = before.next();
+    }
+    let follows = match previous {
+        Some(Token::Degree) => true,
+        Some(Token::Minutes(_)) => double,
+        _ => false,
+    };
+    if !follows {
+        return None;
+    }
+    let number = number.clone();
+    last.token = if double { Token::Seconds(number) } else { Token::Minutes(number) };
+    Some(double)
+}
+
+/// Turns the y just read into y′, y′ into y″ and y″ into y‴, and x into x′.
 fn prime(tokens: &mut [Lexeme], marks: usize) -> bool {
     let Some(Lexeme { token: Token::Variable(letter), .. }) = tokens.last_mut() else { return false };
-    let orders = ['y', FIRST, SECOND];
+    if *letter == 'x' && marks == 1 {
+        *letter = ACROSS;
+        return true;
+    }
+    let orders = ['y', FIRST, SECOND, THIRD];
     let Some(order) = orders.iter().position(|other| other == letter) else { return false };
     let Some(raised) = orders.get(order + marks) else { return false };
     *letter = *raised;
@@ -1356,16 +1644,28 @@ fn leibniz_primes(tokens: &mut Vec<Lexeme>) {
                 break 'read None;
             }
             let above = squared(&mut skip);
-            let divides = [Token::Divide(Quotient::Slash), Token::Divide(Quotient::Obelus)];
-            if !skip(&Token::Variable('y')) {
+            let divides =
+                [Token::Divide(Quotient::Slash), Token::Divide(Quotient::Obelus), Token::Divide(Quotient::Colon)];
+            let across = !above && skip(&Token::Variable('x'));
+            if !across && !skip(&Token::Variable('y')) {
                 break 'read None;
             }
             let apart = if typeset { skip(&close) && skip(&open) } else { divides.iter().any(&mut skip) };
-            if !apart || !skip(&Token::Differential) || !(skip(&Token::Variable('x')) || skip(&Token::Variable('t'))) {
+            if !apart
+                || !skip(&Token::Differential)
+                || !(!across && skip(&Token::Variable('x')) || skip(&Token::Variable('t')))
+            {
                 break 'read None;
             }
             let below = squared(&mut skip);
-            (above == below && (!typeset || skip(&close))).then_some(if above { SECOND } else { FIRST })
+            let letter = if across {
+                ACROSS
+            } else if above {
+                SECOND
+            } else {
+                FIRST
+            };
+            (above == below && (!typeset || skip(&close))).then_some(letter)
         };
         if let Some(letter) = read {
             let position = tokens[start].position;
@@ -1720,11 +2020,11 @@ impl Parser {
         {
             self.index += 2;
             self.expect_close(Bracket::Brace)?;
-            return self.node(Node::Degrees(base));
+            return self.angle(base);
         }
         if *self.peek() == Token::Degree {
             self.advance();
-            return self.node(Node::Degrees(base));
+            return self.angle(base);
         }
         let braced = *self.peek() == Token::Open(Bracket::Brace);
         if self.tokens[self.index + usize::from(braced)].token == Token::Transpose {
@@ -1756,7 +2056,7 @@ impl Parser {
                 }
                 Token::Degree => {
                     self.advance();
-                    self.node(Node::Degrees(node))?
+                    self.angle(node)?
                 }
                 Token::Bang => {
                     self.advance();
@@ -1769,6 +2069,27 @@ impl Parser {
                 _ => return Ok(node),
             };
         }
+    }
+
+    /// What follows a degree sign: minutes and seconds, or nothing.
+    fn angle(&mut self, degrees: Box<Node>) -> Result<Box<Node>> {
+        let position = self.position();
+        let mut part = |wanted: fn(&Token) -> Option<&Number>| {
+            let found = wanted(self.peek()).cloned();
+            if found.is_some() {
+                self.advance();
+            }
+            found
+        };
+        let minutes = part(|token| if let Token::Minutes(n) = token { Some(n) } else { None });
+        let seconds = part(|token| if let Token::Seconds(n) = token { Some(n) } else { None });
+        if minutes.is_none() && seconds.is_none() {
+            return self.node(Node::Degrees(degrees));
+        }
+        let Node::Number(degrees) = *degrees else {
+            return Err(EvaluationError::about(position, SyntaxIssue::UnsupportedSymbol, '′'));
+        };
+        self.node(Node::Sexagesimal { degrees, minutes, seconds })
     }
 
     fn integer(&mut self, value: u32) -> Result<Box<Node>> {
@@ -2398,6 +2719,11 @@ fn parse_as(source: &str, draft: bool) -> Result<Box<Node>> {
         }
         Token::Semicolon => Err(EvaluationError::syntax(parser.position(), SyntaxIssue::UnexpectedSemicolon)),
         Token::Bar => Err(EvaluationError::about(parser.position(), SyntaxIssue::Unexpected, "|")),
+        Token::Arrow
+            if matches!(parser.tokens.get(parser.index + 1).map(|t| &t.token), Some(Token::Variable('x' | 'y'))) =>
+        {
+            Err(EvaluationError::syntax(parser.position(), SyntaxIssue::AxisLetter))
+        }
         _ => Err(EvaluationError::syntax(parser.position(), SyntaxIssue::UnexpectedElement)),
     }
 }
@@ -2433,6 +2759,12 @@ pub(crate) fn function_name(function: Function) -> &'static str {
         Function::Sinh => "\\sinh",
         Function::Cosh => "\\cosh",
         Function::Tanh => "\\tanh",
+        Function::Coth => "\\coth",
+        Function::Sech => "\\operatorname{sech}",
+        Function::Csch => "\\operatorname{csch}",
+        Function::Arcoth => "\\operatorname{arcoth}",
+        Function::Arsech => "\\operatorname{arsech}",
+        Function::Arcsch => "\\operatorname{arcsch}",
         Function::Cot => "\\cot",
         Function::Sec => "\\sec",
         Function::Csc => "\\csc",
@@ -2543,6 +2875,16 @@ fn call_latex(operation: Operation, variable: Option<char>, side: Side, argument
     let variable = variable.unwrap_or_else(|| main_variable(body));
     let bound = |index: usize| arguments.get(index).map_or_else(|| "\\square".into(), |node| slot(strip(node)));
     match operation {
+        Operation::Piecewise => {
+            let rows: Vec<String> = arguments
+                .chunks(2)
+                .map(|pair| match pair {
+                    [value, condition] => format!("{}&{}", to_latex(value), to_latex(condition)),
+                    _ => format!("{}&\\text{{otherwise}}", to_latex(&pair[0])),
+                })
+                .collect();
+            format!("\\begin{{cases}}{}\\end{{cases}}", rows.join("\\\\"))
+        }
         Operation::Derivative => match arguments.get(1) {
             Some(order) => {
                 let order = slot(strip(order));
@@ -2580,6 +2922,7 @@ fn call_latex(operation: Operation, variable: Option<char>, side: Side, argument
                 Operation::Determinant => "\\det".into(),
                 Operation::Totient => "\\varphi".into(),
                 Operation::Argument => "\\arg".into(),
+                Operation::Gamma => "\\Gamma".into(),
                 Operation::RealPart => "\\operatorname{Re}".into(),
                 Operation::ImaginaryPart => "\\operatorname{Im}".into(),
                 _ => format!("\\operatorname{{{}}}", operation.name()),
@@ -2622,7 +2965,7 @@ fn goes_without_sign(a: &Node, b: &Node, left: &str, right: &str) -> bool {
             )
         }
         Node::Apply(Function::Abs | Function::Sqrt, _) | Node::Root { .. } => true,
-        Node::Divide(_, _, style) => *style != Quotient::Obelus,
+        Node::Divide(_, _, style) => !matches!(style, Quotient::Obelus | Quotient::Colon),
         _ => false,
     };
     // 2×(1/x) would be read as a mixed number.
@@ -2705,6 +3048,12 @@ pub fn to_latex(node: &Node) -> String {
         Node::Imaginary => "i".into(),
         Node::Infinity => "\\infty".into(),
         Node::Degrees(inner) => format!("{}^{{\\circ}}", to_latex(inner)),
+        Node::Sexagesimal { degrees, minutes, seconds } => {
+            let part = |number: &Option<Number>, mark: &str| {
+                number.as_ref().map_or(String::new(), |number| format!("{}{mark}", number_latex(number)))
+            };
+            format!("{}^{{\\circ}}{}{}", number_latex(degrees), part(minutes, "'"), part(seconds, "''"))
+        }
         Node::Call { operation, variable, side, arguments } => call_latex(*operation, *variable, *side, arguments),
         Node::Compare(a, relation, b) => {
             format!("{}{}{}", to_latex(a), relation_latex(*relation), to_latex(b))
@@ -2752,6 +3101,7 @@ pub fn to_latex(node: &Node) -> String {
         }
         Node::Divide(a, b, style) => match style {
             Quotient::Obelus => format!("{}\\div {}", to_latex(a), to_latex(b)),
+            Quotient::Colon => format!("{}:{}", to_latex(a), to_latex(b)),
             _ => format!("\\frac{{{}}}{{{}}}", slot(strip(a)), slot(strip(b))),
         },
         Node::Power(base, exponent) => {

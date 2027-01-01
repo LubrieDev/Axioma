@@ -190,7 +190,8 @@ window.Axioma = (() => {
             image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg));
           });
           const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height;
-          canvas.getContext('2d').drawImage(image, 0, 0, width, height);
+          // The picture is read back at once, and that is slow when it is kept by the graphics processor.
+          canvas.getContext('2d', {willReadFrequently: true}).drawImage(image, 0, 0, width, height);
           window.AxiomaHost.glyph(tex, canvas.toDataURL('image/png').split(',')[1], 64 * ratio * reduction);
         } catch (_) { window.AxiomaHost.glyphFailed(tex); }
         host.replaceChildren();

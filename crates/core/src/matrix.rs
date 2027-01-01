@@ -3,7 +3,8 @@
 //! form and eigenvalues. Adapted from LMath's `matriz` and `propios`.
 
 use crate::EvaluationError;
-use crate::algebra::{div, expand, from_poly, sub};
+use crate::algebra::{div, expand, from_poly, simplified, sqrt, sub};
+use crate::calculus::derivative;
 use crate::complex::{self, Complex, Root};
 use crate::eval;
 use crate::expr::{Expr, add, int, lower, mul, neg};
@@ -28,7 +29,7 @@ pub struct Matrix {
 pub fn is_matrix(node: &Node) -> bool {
     match node {
         Node::Matrix { .. } | Node::Transpose(_) => true,
-        Node::Call { operation: Operation::Reduced, .. } => true,
+        Node::Call { operation: Operation::Reduced | Operation::Cross | Operation::Gradient, .. } => true,
         Node::Group(a, _) | Node::Negate(a) | Node::Plus(a) | Node::Power(a, _) => is_matrix(a),
         Node::Add(a, b) | Node::Subtract(a, b) | Node::Multiply(a, b, _) | Node::Divide(a, b, _) => {
             is_matrix(a) || is_matrix(b)
@@ -37,13 +38,13 @@ pub fn is_matrix(node: &Node) -> bool {
     }
 }
 
-fn tidy(value: Expr) -> Result<Expr> {
+pub fn tidy(value: Expr) -> Result<Expr> {
     let value = if matches!(value, Expr::Num(_)) { value } else { expand(&value).unwrap_or(value) };
     let long = value.as_num().is_some_and(|q| q.digits() > MAX_ENTRY_DIGITS);
     if long || value.size() > MAX_ENTRY_SIZE { Err(EvaluationError::ResourceLimit) } else { Ok(value) }
 }
 
-fn vanishes(value: &Expr) -> Result<bool> {
+pub fn vanishes(value: &Expr) -> Result<bool> {
     match value {
         Expr::Num(q) => Ok(q.is_zero()),
         _ if value.has_unknowns() => Ok(expand(value)?.is_zero()),
@@ -52,7 +53,7 @@ fn vanishes(value: &Expr) -> Result<bool> {
 }
 
 impl Matrix {
-    fn identity(side: usize) -> Matrix {
+    pub fn identity(side: usize) -> Matrix {
         let row = |i: usize| (0..side).map(|j| int(i64::from(i == j))).collect();
         Matrix { rows: (0..side).map(row).collect() }
     }
@@ -69,7 +70,7 @@ impl Matrix {
         if self.rows.len() == self.width() { Ok(self.width()) } else { Err(EvaluationError::Undefined) }
     }
 
-    fn has_unknowns(&self) -> bool {
+    pub fn has_unknowns(&self) -> bool {
         self.entries().any(Expr::has_unknowns)
     }
 
@@ -78,16 +79,16 @@ impl Matrix {
         Ok(Matrix { rows })
     }
 
-    fn scaled(&self, factor: &Expr) -> Result<Matrix> {
+    pub fn scaled(&self, factor: &Expr) -> Result<Matrix> {
         self.map(|entry| tidy(mul(vec![factor.clone(), entry.clone()])?))
     }
 
-    fn transposed(&self) -> Matrix {
+    pub fn transposed(&self) -> Matrix {
         let column = |j: usize| self.rows.iter().map(|row| row[j].clone()).collect();
         Matrix { rows: (0..self.width()).map(column).collect() }
     }
 
-    fn plus(&self, other: &Matrix) -> Result<Matrix> {
+    pub fn plus(&self, other: &Matrix) -> Result<Matrix> {
         if self.rows.len() != other.rows.len() || self.width() != other.width() {
             return Err(EvaluationError::Undefined);
         }
@@ -97,7 +98,7 @@ impl Matrix {
         Ok(Matrix { rows: self.rows.iter().zip(&other.rows).map(row).collect::<Result<_>>()? })
     }
 
-    fn times(&self, other: &Matrix) -> Result<Matrix> {
+    pub fn times(&self, other: &Matrix) -> Result<Matrix> {
         if self.width() != other.rows.len() {
             return Err(EvaluationError::Undefined);
         }
@@ -131,6 +132,62 @@ impl Matrix {
             terms.push(mul(vec![sign, entry.clone(), self.without(0, j).determinant()?])?);
         }
         tidy(add(terms)?)
+    }
+
+    /// The entries of a row or a column.
+    fn vector(&self) -> Result<Vec<Expr>> {
+        if self.rows.len() != 1 && self.width() != 1 {
+            return Err(EvaluationError::Undefined);
+        }
+        Ok(self.entries().cloned().collect())
+    }
+
+    pub fn dot(&self, other: &Matrix) -> Result<Expr> {
+        let (a, b) = (self.vector()?, other.vector()?);
+        if a.len() != b.len() {
+            return Err(EvaluationError::Undefined);
+        }
+        let each = a.into_iter().zip(b).map(|(a, b)| mul(vec![a, b]));
+        tidy(add(each.collect::<Result<_>>()?)?)
+    }
+
+    /// Of two vectors of three entries, as a column.
+    fn cross(&self, other: &Matrix) -> Result<Matrix> {
+        let (a, b) = (self.vector()?, other.vector()?);
+        if a.len() != 3 || b.len() != 3 {
+            return Err(EvaluationError::Undefined);
+        }
+        let entry = |i: usize, j: usize| {
+            let first = mul(vec![a[i].clone(), b[j].clone()])?;
+            tidy(sub(first, mul(vec![a[j].clone(), b[i].clone()])?)?)
+        };
+        Ok(Matrix { rows: vec![vec![entry(1, 2)?], vec![entry(2, 0)?], vec![entry(0, 1)?]] })
+    }
+
+    pub fn norm(&self) -> Result<Expr> {
+        let vector = Matrix { rows: vec![self.vector()?] };
+        sqrt(vector.dot(&vector)?)
+    }
+
+    /// The eigenvectors as columns and their values, in the same order. `None`
+    /// when there are too few of them.
+    pub fn diagonalized(&self) -> Result<Option<(Matrix, Vec<Expr>)>> {
+        let Eigenvalues { found, others } = self.eigenvalues()?;
+        if !others.is_empty() || found.iter().any(|one| !one.exact) {
+            return Err(EvaluationError::NotSupported);
+        }
+        let mut columns = Vec::new();
+        let mut values = Vec::new();
+        for one in found {
+            for vector in one.vectors {
+                columns.push(vector);
+                values.push(one.value.clone());
+            }
+        }
+        if columns.len() < self.width() {
+            return Ok(None);
+        }
+        Ok(Some((Matrix { rows: columns }.transposed(), values)))
     }
 
     pub fn trace(&self) -> Result<Expr> {
@@ -244,7 +301,7 @@ impl Matrix {
     }
 
     /// The vectors that this matrix sends to zero.
-    fn kernel(&self) -> Result<Vec<Vec<Expr>>> {
+    pub fn kernel(&self) -> Result<Vec<Vec<Expr>>> {
         let Reduced { matrix, pivots, .. } = self.reduced()?;
         let free = (0..self.width()).filter(|column| !pivots.contains(column));
         free.map(|column| {
@@ -323,7 +380,7 @@ pub struct Eigenvalues {
 }
 
 /// The same direction with whole numbers and without common factors.
-fn cleared(vector: Vec<Expr>) -> Result<Vec<Expr>> {
+pub fn cleared(vector: Vec<Expr>) -> Result<Vec<Expr>> {
     let Some(numbers) = vector.iter().map(Expr::as_num).collect::<Option<Vec<_>>>() else { return Ok(vector) };
     let (mut top, mut bottom) = (Nat::from_u64(0), Nat::one());
     for q in &numbers {
@@ -337,7 +394,7 @@ fn cleared(vector: Vec<Expr>) -> Result<Vec<Expr>> {
 }
 
 /// A number before the name of a row.
-fn coefficient(value: &Expr) -> String {
+pub fn coefficient(value: &Expr) -> String {
     let shown = crate::print::latex(value);
     match shown.as_str() {
         "1" => String::new(),
@@ -419,6 +476,10 @@ pub fn evaluate(node: &Node, degrees: bool) -> Result<Worked> {
         Node::Call { operation: Operation::Reduced, arguments, .. } => {
             go(&arguments[0])?.then(|a| Ok(a.reduced()?.matrix))
         }
+        Node::Call { operation: Operation::Gradient, arguments, .. } => gradient(arguments, degrees).map(Worked::plain),
+        Node::Call { operation: Operation::Cross, arguments, .. } => {
+            go(&arguments[0])?.with(go(&arguments[1])?, Matrix::cross)
+        }
         Node::Add(a, b) | Node::Subtract(a, b) if is_matrix(a) && is_matrix(b) => {
             let b = go(b)?;
             let b = if matches!(node, Node::Subtract(..)) { b.then(|b| b.scaled(&int(-1)))? } else { b };
@@ -440,6 +501,29 @@ pub fn evaluate(node: &Node, degrees: bool) -> Result<Worked> {
         // A number has no sum with a matrix, nor a matrix a quotient by another.
         _ => Err(EvaluationError::Undefined),
     }
+}
+
+/// The derivative by each letter of the first argument, or by those named after it.
+pub fn partials(arguments: &[Node], degrees: bool) -> Result<Vec<(char, Expr)>> {
+    let body = lower(&arguments[0], degrees)?;
+    let letters = match &arguments[1..] {
+        [] => arguments[0].free_variables(),
+        named => named
+            .iter()
+            .map(|node| match node.ungrouped() {
+                Node::Variable(name) => Ok(*name),
+                _ => Err(EvaluationError::NotSupported),
+            })
+            .collect::<Result<_>>()?,
+    };
+    if letters.is_empty() || letters.len() > MAX_SIDE {
+        return Err(EvaluationError::NotSupported);
+    }
+    letters.into_iter().map(|v| Ok((v, simplified(&derivative(&body, v)?)))).collect()
+}
+
+fn gradient(arguments: &[Node], degrees: bool) -> Result<Matrix> {
+    Ok(Matrix { rows: partials(arguments, degrees)?.into_iter().map(|(_, slope)| vec![slope]).collect() })
 }
 
 /// `|A|` is the determinant when A is a matrix.

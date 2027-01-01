@@ -235,7 +235,7 @@ fn the_letter_d() {
     ]);
     let shown = calculate("\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}^{-1}", Options::default()).unwrap().latex;
     assert!(shown.contains("ad-bc\\ne 0"), "{shown}");
-    for source in ["dx", "grad(x)"] {
+    for source in ["dx", "grd(x)"] {
         error(source);
     }
 }
@@ -549,8 +549,8 @@ fn infinite_series() {
     assert_eq!(notice(r"\sum_{n=1}^{\infty} \frac{1}{n^3}"), Notice::Quadrature);
     assert_eq!(error(r"\sum_{n=0}^{\infty} \frac{1}{n^2}"), EvaluationError::Undefined);
     assert_eq!(error(r"\sum_{n=1}^{\infty} \frac{n}{n+1}"), EvaluationError::Divergent);
-    // It converges only for some x.
-    assert_eq!(error(r"\sum_{n=0}^{\infty} x^n"), EvaluationError::NotSupported);
+    // It converges only for some x, which the answer says.
+    check(&[(r"\sum_{n=0}^{\infty} x^n", "1/(1-x), |x|<1")]);
 }
 
 #[test]
@@ -849,7 +849,7 @@ fn differential_equations() {
         ("y'=y^2", "y=1/(C-x); y=0"),
         ("y'=x/y;y(0)=-2", "y=-√(x^2+4)"),
         ("xy'+y=x^2", "y=x^2/3+C/x"),
-        ("(2xy+3)+(x^2+4y)y'=0", "yx^2+2y^2+3x=C"),
+        ("(2xy+3)+(x^2+4y)y'=0", "x^2y+2y^2+3x=C"),
         ("y'=(x+y)^2", "y=tan(C+x)-x"),
         ("y'=1/(x+y)", "y-ln(abs(x+y+1))=C; y=-x-1"),
         ("y'=e^(x+y)", "y=-ln(C-e^x)"),
@@ -1010,7 +1010,90 @@ fn expressions_written_another_way() {
 #[test]
 fn piecewise_functions_are_not_systems() {
     let shown = axioma_core::draft(r"\begin{cases}x^2&x<0\\x&x\ge0\end{cases}").unwrap();
-    assert_eq!(shown, r"\begin{cases}x^{2} & x<0\\x & x\ge 0\end{cases}");
-    assert!(matches!(error(r"\begin{cases}x^2&x<0\\x&x\ge0\end{cases}"), EvaluationError::Syntax { .. }));
+    assert_eq!(shown, r"\begin{cases}x^{2}&x<0\\x&x\ge 0\end{cases}");
+    let pasted = r"\begin{cases}x^2,&\text{si }x<0\\x+1&\text{otherwise}\end{cases}";
+    check(&[(&format!("eval({pasted};-3)"), "9"), (&format!("int({pasted};-1;1)"), "11/6")]);
     check(&[(r"\begin{cases}x+y&=3\\x-y&=1\end{cases}", "x=2, y=1")]);
+}
+
+#[test]
+fn piecewise_functions_as_expressions() {
+    check(&[
+        ("diff(piecewise(x^2;x<0;x+1))", "piecewise(2x;x<0;1;x>0)"),
+        ("diff(piecewise(x^2;x<0;x^3))", "piecewise(2x;x<0;3x^2;x>=0)"),
+        ("diff(piecewise(-x;x<0;x))", "piecewise(-1;x<0;1;x>0)"),
+        ("diff(piecewise(x^2;x≠1;5))", "piecewise(2x;x≠1)"),
+        ("diff(piecewise(x^2;x≠1;1))", "2x"),
+        ("diff(piecewise(x^2;x<1;2x-1);x;2)", "piecewise(2;x<1;0;x>1)"),
+        ("2*piecewise(x^2;x<0;x+1)+1", "piecewise(2x^2+1;x<0;2x+3;x>=0)"),
+        ("piecewise(x;x<0;x^2)+piecewise(1;x<1;2)", "piecewise(x+1;x<0;x^2+1;0<=x<1;x^2+2;x>=1)"),
+        ("piecewise(x;x<0;x^2)-piecewise(x;x<0;x^2)", "0"),
+        ("int(2*piecewise(x^2;x<0;x+1);-1;2)", "26/3"),
+        ("piecewise(x^2;x<0;x+1)=4", "x=-2; x=3"),
+        ("piecewise(x^2;x<0;x+1)=0", "x∈∅"),
+        ("piecewise(x^2;x<0;x+1)<=4", "x∈[-2; 3]"),
+        ("piecewise(3;x<0;x+1)=3", "x∈(-∞; 0)∪{2}"),
+        ("piecewise(sin(x);0<=x<=10;x)=0", "x=0; x=π; x=2π; x=3π"),
+        ("piecewise(x^2;x<0;x+1)=piecewise(1;x<0;3)", "x=-1; x=2"),
+    ]);
+    // What a piece divides by still shows, where that piece holds.
+    let latex = |source: &str| calculate(source, Options::default()).unwrap().latex;
+    assert!(latex("2*piecewise(x^2/x;x<1;5)").contains("x\\ne 0"));
+    assert!(!latex("2*piecewise(x^2/x;x>1;5)").contains("ne"));
+    assert_eq!(error("eval(piecewise(x^2/x;x<1;5);0)"), EvaluationError::Indeterminate);
+    assert_eq!(error("eval(x^2/x;0)"), EvaluationError::Indeterminate);
+    for source in ["piecewise(a*x;x<0;x)=2", "piecewise(x;x<0;cos(x)+x)=x+1"] {
+        assert_eq!(error(source), EvaluationError::NotSupported, "{source}");
+    }
+}
+
+#[test]
+fn implicit_derivatives() {
+    check(&[
+        ("implicit(x^2+y^2=25)", "dy/dx=-x/y"),
+        ("implicit(x^2+y^2=25;3;4)", "-3/4"),
+        ("implicit(x*e^y=y)", "dy/dx=e^y/(1-xe^y)"),
+    ]);
+    for source in ["implicit(x^2+y^2=25;1;4)", "implicit(x^2+y^2=25;5;0)"] {
+        assert_eq!(error(source), EvaluationError::Undefined, "{source}");
+    }
+    assert_eq!(error("implicit(x^2=3)"), EvaluationError::NotSupported);
+}
+
+#[test]
+fn working_of_triangles_samples_and_pieces() {
+    use axioma_core::{Rule::*, steps};
+    for (source, rules) in [
+        (
+            "triangle(3;60°;4)",
+            vec![Given, CosineRule, Substitution, CosineRule, Substitution, InverseFunction, AngleSum, Area, Result],
+        ),
+        (
+            "triangle(10;7;30°)",
+            vec![Given, SineRule, Substitution, InverseFunction, NotAllowed, AngleSum, Substitution, Area, Result],
+        ),
+        ("triangle(1;2;5)", vec![Given, NoTriangle]),
+        ("triangle(130°;5;60°)", vec![Given, NoTriangle]),
+        ("binompdf(10;0.3;3)", vec![Given, Formula, Substitution, Result]),
+        ("normalcdf(90;∞;100;15)", vec![Given, Standardise, Substitution, NormalCurve, Result]),
+        ("tinterval(50;10;25;0.95)", vec![Given, StandardError, Freedom, CriticalValue, Margin, Substitution, Result]),
+        ("ztest(48;50;8;40)", vec![Given, Hypothesis, StandardError, Statistic, PValue, PValue, PValue, Result]),
+        ("quartiles(2;4;4;5;7;9;11)", vec![Given, InOrder, Median, LowerHalf, UpperHalf, Result]),
+        ("grad(x^2*y+y^3)", vec![Given, PartialDerivative, PartialDerivative, Result]),
+        ("implicit(x^2+y^2=25;3;4)", vec![Given, StandardForm, BothSides, Isolate, Substitution, Result]),
+        ("diff(piecewise(x^2;x<0;x^3))", vec![Given, EachPiece, EachPiece, Continuity, SlopesFromEachSide, Result]),
+        ("diff(piecewise(x^2;x<0;x+1))", vec![Given, EachPiece, EachPiece, Continuity, Result]),
+        ("int(piecewise(x^2;x<0;x+1);-1;2)", vec![Given, SplitIntegral, Barrow, Barrow, Result]),
+        ("lim(piecewise(x^2;x<1;x);1)", vec![Given, FromEachSide, FromEachSide, Result]),
+        ("piecewise(x^2;x<0;x+1)=4", vec![Given, EachPiece, EachPiece, Result]),
+        ("2*piecewise(x^2;x<0;x+1)+1", vec![Given, EachPiece, Result]),
+        (
+            "diff(2*piecewise(x^2;x<0;x^3))",
+            vec![Given, EachPiece, EachPiece, EachPiece, Continuity, SlopesFromEachSide, Result],
+        ),
+    ] {
+        let found = steps(source, Options::default()).unwrap_or_else(|error| panic!("{source}: {error}"));
+        assert_eq!(found.iter().map(|step| step.rule).collect::<Vec<_>>(), rules, "{source}: {found:#?}");
+    }
+    assert_eq!(steps("piecewise(x^2;x<0;x+1)", Options::default()), Err(EvaluationError::NotSupported));
 }

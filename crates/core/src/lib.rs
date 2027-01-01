@@ -15,23 +15,29 @@
 //! function to draw it.
 
 mod algebra;
+mod angle;
 mod answer;
 mod calculus;
+mod chance;
 mod complex;
 mod conic;
 #[cfg(test)]
 mod consistency;
+mod decomposition;
 mod error;
 mod eval;
 mod expr;
 mod format;
+mod inference;
 mod limit;
 mod matrix;
 mod multi;
+mod nonlinear;
 mod num;
 mod numbers;
 mod ode;
 mod operate;
+mod piecewise;
 mod plot;
 mod poly;
 mod print;
@@ -41,13 +47,17 @@ mod series;
 mod solve;
 mod stats;
 mod steps;
+mod stored;
 mod syntax;
 mod taylor;
 mod trace;
+mod triangle;
+mod workings;
 
 pub use error::{EvaluationError, SyntaxIssue};
 pub use plot::{Curve, crossings, letters_with_values, parts};
-pub use steps::{Rule, Step, steps};
+pub use steps::{Rule, Step, steps, steps_with};
+pub use stored::Stored;
 pub use trace::{Mark, MarkKind, Region, Trace, Viewport};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -106,6 +116,10 @@ pub struct Calculation {
     /// Whether the shown value is the value itself rather than an approximation.
     pub exact_display: bool,
     pub notice: Notice,
+    /// What the input asks to keep, as in `5→a`.
+    pub kept: Option<Stored>,
+    /// The letters read with the value they had.
+    pub used: Vec<Stored>,
 }
 
 /// What the interface should say next to a result, in its own language.
@@ -148,14 +162,27 @@ fn read(source: &str) -> Result<Box<syntax::Node>, EvaluationError> {
 }
 
 pub fn parse(source: &str) -> Result<Formula, EvaluationError> {
+    if let Some((inner, letter)) = stored::split(source) {
+        return Ok(Formula { latex: stored_latex(&parse(inner)?.latex, letter), number_literal: false });
+    }
     let node = read(source)?;
     Ok(Formula { latex: syntax::to_latex(&node), number_literal: node.is_number_literal() })
+}
+
+fn stored_latex(inner: &str, letter: char) -> String {
+    format!("{inner}\\to {}", syntax::to_latex(&syntax::Node::Variable(letter)))
 }
 
 /// LaTeX for input that may stop halfway, with a box where an operand is missing.
 pub fn draft(source: &str) -> Result<String, EvaluationError> {
     if source.chars().count() > MAX_SOURCE_CHARS {
         return Err(EvaluationError::syntax(MAX_SOURCE_CHARS, SyntaxIssue::TooLong));
+    }
+    if let Some((inner, letter)) = stored::split(source) {
+        return Ok(stored_latex(&draft(inner)?, letter));
+    }
+    if let Some(inner) = source.trim_end().strip_suffix('→') {
+        return Ok(format!("{}\\to \\square", draft(inner)?));
     }
     syntax::parse_draft(source).map(|node| syntax::to_latex(&node)).or_else(|error| syntax::pieces(source).ok_or(error))
 }
@@ -224,14 +251,62 @@ fn continuation(exact: &str, value: &expr::Expr, source: &str) -> String {
     if fits(&original) { original } else { String::new() }
 }
 
+/// The input without the letter it goes to and with the values of the others.
+fn read_with(source: &str, options: Options, stored: &[Stored]) -> Result<Filled, EvaluationError> {
+    let (inner, target) = stored::split(source).map_or((source, None), |(inner, letter)| (inner, Some(letter)));
+    let node = read(inner)?;
+    let (node, used) = stored::fill(&node, stored, options.angle == AngleUnit::Degrees)?;
+    let source = if used.is_empty() { inner.to_owned() } else { syntax::to_latex(&node) };
+    Ok(Filled { node, source, target, used })
+}
+
+struct Filled {
+    node: syntax::Node,
+    source: String,
+    target: Option<char>,
+    used: Vec<char>,
+}
+
 pub fn calculate(source: &str, options: Options) -> Result<Calculation, EvaluationError> {
-    let node = read(source)?;
+    calculate_with(source, options, &[])
+}
+
+pub fn calculate_with(source: &str, options: Options, stored: &[Stored]) -> Result<Calculation, EvaluationError> {
+    let filled = read_with(source, options, stored)?;
+    let mut found = value(Box::new(filled.node.clone()), &filled.source, options)?;
+    if let Some(letter) = filled.target {
+        found.kept = Some(Stored { letter, value: stored::value(&filled.node, &found, options)? });
+    }
+    found.used = stored.iter().filter(|one| filled.used.contains(&one.letter)).cloned().collect();
+    Ok(found)
+}
+
+fn value(node: Box<syntax::Node>, source: &str, options: Options) -> Result<Calculation, EvaluationError> {
+    if let Some(angle) = angle::asked(&node) {
+        return angle::shown(angle);
+    }
+    if let Some(angle) = angle::lone(&node).filter(|_| options.angle == AngleUnit::Degrees) {
+        return angle::decimal(angle, options);
+    }
+    let gathered = piecewise::gathered(&node, options.angle == AngleUnit::Degrees)?;
+    let changed = gathered.is_some();
+    let node = gathered.map_or(node, Box::new);
+    let decimal = |error| match operate::by_decimals(&node, options.angle == AngleUnit::Degrees) {
+        Some(value) if error == EvaluationError::NotSupported => answer::decimal(value, options),
+        _ => Err(error),
+    };
     if answer::applies(&node) {
-        let mut found = answer::build(&node, options, source)?;
+        let mut found = match piecewise::arguments(&node).filter(|_| changed) {
+            Some(_) => piecewise::shown(&answer::Writer { options }, &node)?,
+            None => answer::build(&node, options, source).or_else(decimal)?,
+        };
         found.latex = syntax::commands(&found.latex);
         return Ok(found);
     }
-    let value = expr::lower(&node, options.angle == AngleUnit::Degrees)?;
+    let value = match expr::lower(&node, options.angle == AngleUnit::Degrees) {
+        Ok(value) => value,
+        Err(error) => return decimal(error),
+    };
     number(&node, &value, source, options, false)
 }
 
@@ -275,6 +350,8 @@ fn number(
             continuation,
             exact_display: true,
             notice: Notice::None,
+            kept: None,
+            used: Vec::new(),
         });
     }
     if operation
@@ -293,6 +370,8 @@ fn number(
             continuation,
             exact_display: true,
             notice: Notice::None,
+            kept: None,
+            used: Vec::new(),
         });
     }
     // A terminating decimal shown in full is still the exact value.
@@ -310,6 +389,8 @@ fn number(
         continuation,
         exact_display: decimal_is_exact,
         notice: Notice::None,
+        kept: None,
+        used: Vec::new(),
     })
 }
 
@@ -327,6 +408,289 @@ mod tests {
 
     fn fail(source: &str) -> EvaluationError {
         calculate(source, Options::default()).unwrap_err()
+    }
+
+    #[test]
+    fn degrees_minutes_and_seconds() {
+        assert_eq!(run("89°59'60\"-48°34'23\"").text, "41°25′37″");
+        assert_eq!(run("12°12'20″/4").text, "3°3′5″");
+        assert_eq!(run("-10°30'+0°").text, "-10°30′0″");
+        assert_eq!(run("dms(72.345687)").text, "72°20′44.4732″");
+        assert_eq!(run("dms(1/3600*59.99999)").text, "0°1′0″");
+        assert!(!run("dms(1/7)").exact_display);
+        assert_eq!(run("sin(30°0')").exact, "1/2");
+        assert_eq!(degrees("17°34'23\"").exact, "63263/3600");
+        assert_eq!(degrees("-10°30'").text, "-10.5°");
+        assert!(degrees("17°34'23\"").text.starts_with("17.5730555"));
+        assert_eq!(run(&run("1°2'+0°0'3\"").latex).exact, "1241π/216000");
+        assert_eq!(run("y'=2x").text, "y=x^2+C");
+    }
+
+    #[test]
+    fn values_kept_in_letters() {
+        let mut stored = Vec::new();
+        let mut keep = |source: &str| {
+            let kept = calculate_with(source, Options::default(), &stored).unwrap().kept.unwrap();
+            stored.retain(|other: &Stored| other.letter != kept.letter);
+            stored.push(kept);
+        };
+        ["5→a", "2a→a", "-1/2→b", "√2/2 \\to c", "3→t", "4→n"].into_iter().for_each(&mut keep);
+        keep("\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix}→p");
+        let with = |source: &str| calculate_with(source, Options::default(), &stored).unwrap();
+        for (source, wanted) in [
+            ("2a", "20"),
+            ("ab", "-5"),
+            ("b^2", "1/4"),
+            ("c^2", "1/2"),
+            ("det(p)", "-2"),
+            ("diff(ax^3)", "30x^2"),
+            ("diff(a^2)", "2a"),
+            ("a=3", "a=3"),
+            ("a+x=3", "x=-7"),
+            ("solve(a+b=3)", "a=7/2"),
+            ("y'=t", "y=t^2/2+C"),
+            ("seq(n^2;1;4)", "1, 4, 9, 16"),
+            ("\\sum_{n=1}^{a}n", "55"),
+        ] {
+            assert_eq!(with(source).text, wanted, "{source}");
+        }
+        assert_eq!(with("a+x").used.iter().map(|one| one.letter).collect::<String>(), "a");
+        assert_eq!(
+            calculate("5→x", Options::default()).unwrap_err().to_string(),
+            "x and y stay free for functions and equations (position 2)."
+        );
+        assert_eq!(fail("x^2→a"), EvaluationError::NotSupported);
+        assert_eq!(run("x+3=5→a").kept.unwrap().value, "(2)");
+        assert_eq!(fail("x^2=4→a"), EvaluationError::NotSupported);
+        assert_eq!(calculate("1→p", Options::default()).unwrap().kept.unwrap().letter, 'p');
+        assert_eq!(parse("5→a").unwrap().latex, "5\\to a");
+        assert_eq!(draft("5→").unwrap(), "5\\to \\square");
+
+        // A value is a number, the same in both units.
+        let turned = Options { angle: AngleUnit::Degrees, ..Options::default() };
+        let kept = calculate("asin(0.3)→k", turned).unwrap().kept.unwrap();
+        let shown = |options| calculate_with("k", options, std::slice::from_ref(&kept)).unwrap().display;
+        assert_eq!(shown(turned), shown(Options::default()));
+        assert_eq!(calculate_with("sin(k)", turned, std::slice::from_ref(&kept)).unwrap().text, "3/10");
+    }
+
+    #[test]
+    fn gamma_and_factorials_between_integers() {
+        assert_eq!(run("gamma(5)").text, "24");
+        assert_eq!(run("Γ(1/2)").text, "√π");
+        assert_eq!(run("gamma(-3/2)").text, "4√π/3");
+        assert_eq!(run("gamma(1/3)").text, "2.678938535");
+        assert_eq!(fail("gamma(-2)"), EvaluationError::Undefined);
+        assert_eq!(fail("gamma(400.3)"), EvaluationError::OutOfRange);
+    }
+
+    #[test]
+    fn matrices_as_products() {
+        let matrix = |rows: &str| format!("\\begin{{bmatrix}}{rows}\\end{{bmatrix}}");
+        assert_eq!(run(&format!("lu({})", matrix("2&1\\\\4&5"))).text, "L=[1, 0; 2, 1], U=[2, 1; 0, 3]");
+        assert!(run(&format!("lu({})", matrix("0&1\\\\2&3"))).text.starts_with("P=[0, 1; 1, 0]"));
+        assert_eq!(run(&format!("qr({})", matrix("3&1\\\\4&2"))).text, "Q=[3/5, -4/5; 4/5, 3/5], R=[5, 11/5; 0, 2/5]");
+        assert!(run(&format!("jordan({})", matrix("3&1\\\\-1&1"))).text.ends_with("J=[2, 1; 0, 2]"));
+        assert_eq!(fail(&format!("jordan({})", matrix("0&-1\\\\1&0"))), EvaluationError::NotSupported);
+        assert_eq!(fail("lu(x)"), EvaluationError::NotSupported);
+    }
+
+    #[test]
+    fn systems_of_differential_equations() {
+        assert_eq!(run("x'=x+2y;y'=3x+2y").text, "x=2C₁e^(4t)+C₂e^(-t); y=3C₁e^(4t)-C₂e^(-t)");
+        assert_eq!(run("x'=x+2y;y'=3x+2y;x(0)=1;y(0)=4").text, "x=2e^(4t)-e^(-t); y=e^(-t)+3e^(4t)");
+        assert_eq!(run("dx/dt=y;dy/dt=-x;x(0)=0;y(0)=1").text, "x=sin(t); y=cos(t)");
+        assert_eq!(run("x'=2x;y'=3y").text, "x=C₁e^(2t); y=C₂e^(3t)");
+        for source in ["x'=y", "x'=xy;y'=x", "x'=tx;y'=y", "x'=y;y'=x;x(0)=1"] {
+            assert_eq!(fail(source), EvaluationError::NotSupported, "{source}");
+        }
+    }
+
+    #[test]
+    fn waves_and_growth_with_a_ceiling() {
+        assert_eq!(degrees("sinreg(0;0;30;1;60;0;90;-1;120;0;150;1)").text, "y≈sin(3x); R²=1");
+        assert!(
+            run("logisticreg(0;5;1;9;2;16;3;26;4;38;5;50;6;60;7;67)").text.starts_with("y≈76.224317/(1+14.128863e")
+        );
+        assert_eq!(fail("logisticreg(0;1;1;2;2;4;3;8;4;16)"), EvaluationError::NotSupported);
+        assert_eq!(fail("sinreg(0;1;1;2;2;1)"), EvaluationError::Undefined);
+    }
+
+    #[test]
+    fn proportions_with_colons() {
+        assert_eq!(run("2:3=4:x").text, "x=6");
+        assert_eq!(run("2:3::4:x").text, "x=6");
+        assert_eq!(run("6:4").exact, "3/2");
+    }
+
+    #[test]
+    fn triangles_from_three_parts() {
+        assert!(run("triangle(3;90°;4)").text.starts_with("a=3, b=4, c=5, A≈36.8699°"));
+        assert_eq!(run("triangle(30°;60°;5)").text, "a=5, b=5√3, c=10, A=30°, B=60°, C=90°, S=25√3/2");
+        assert_eq!(run("triangle(7;10;30°)").text.matches("a=7").count(), 2);
+        assert_eq!(run("triangle(30°;10;7)").text.matches("a=7").count(), 2);
+        assert!(run("triangle(5;23°48'56\";90°)").text.contains("C=66°11′4″"));
+        assert_eq!(run("triangle(1;2;5)").notice, Notice::NoSolution);
+        assert_eq!(run("triangle(100°;100°;5)").notice, Notice::NoSolution);
+        assert_eq!(fail("triangle(-3;4;5)"), EvaluationError::Undefined);
+    }
+
+    #[test]
+    fn probabilities_and_quartiles() {
+        assert_eq!(run("binompdf(10;0.3;3)").text, "0.266828");
+        assert_eq!(run("binomcdf(10;0.3;3)").text, "0.649611");
+        assert_eq!(run("binompdf(3;0;0)").text, "1");
+        assert_eq!(run("normalcdf(-1;1)").text, "0.682689");
+        assert_eq!(run("normalcdf(60;80;70;5)").text, "0.9545");
+        assert_eq!(run("invnorm(0.975)").text, "1.95996");
+        assert_eq!(run("invnorm(0.9;100;15)").text, "119.223");
+        assert_eq!(run("quartiles(2;4;4;5;7;9;11)").text, "Q1=4, Q2=5, Q3=9, Q3−Q1=5");
+        assert_eq!(fail("invnorm(2)"), EvaluationError::Undefined);
+    }
+
+    #[test]
+    fn vectors_and_diagonalization() {
+        let matrix = |rows: &str| format!("\\begin{{bmatrix}}{rows}\\end{{bmatrix}}");
+        let (u, v) = (matrix("1\\\\2\\\\3"), matrix("4\\\\5\\\\6"));
+        assert_eq!(run(&format!("dot({u};{v})")).text, "32");
+        assert_eq!(run(&format!("cross({u};{v})")).text, "[-3; 6; -3]");
+        assert_eq!(run(&format!("norm({v})")).text, "√77");
+        let symmetric = matrix("2&1\\\\1&2");
+        assert_eq!(run(&format!("charpoly({symmetric})")).text, "λ^2-4λ+3");
+        assert_eq!(run(&format!("diag({symmetric})")).text, "P=[1, 1; 1, -1], D=[3, 0; 0, 1]");
+        assert_eq!(run(&format!("diag({})", matrix("2&1\\\\0&2"))).text, "∄P");
+        assert_eq!(run(&format!("nullspace({})", matrix("1&2&3\\\\2&4&6"))).text, "[2; -1; 0], [3; 0; -1]");
+    }
+
+    #[test]
+    fn gradients_lengths_and_sequences() {
+        assert_eq!(run("grad(x^2y+y^3)").text, "[2xy; x^2+3y^2]");
+        assert_eq!(run("∂/∂y(x^2y^3)").text, "3x^2y^2");
+        assert_eq!(run("arclength(x^(3/2);0;4)").text, "(80√10-8)/27");
+        assert_eq!(run("arclength(cos(t);sin(t);0;2π)").text, "2π");
+        assert_eq!(degrees("arclength(cos(t);sin(t);0;π)").text, "π");
+        assert_eq!(run("seq(n^2;1;6)").text, "1, 4, 9, 16, 25, 36");
+        assert_eq!(fail("seq(n;1;1000)"), EvaluationError::ResourceLimit);
+    }
+
+    #[test]
+    fn findings_of_the_review() {
+        // The terms tend to 1, so the sums do not settle.
+        assert!(calculate("sum((-1)^n*(1+1/√n);n;1;∞)", Options::default()).is_err());
+        assert!(calculate("sum((-1)^n*e^(1/n);n;1;∞)", Options::default()).is_err());
+        assert_eq!(run("sum((-1)^n*x^n/n;n;1;∞)").text, "-ln(x+1), -1<x≤1");
+        assert_eq!(fail("seq(n^2;3;1)"), EvaluationError::Undefined);
+        assert_eq!(run("arclength(x;3;0)").text, "3√2");
+        assert_eq!(run("invt(0.5;4)").text, "0");
+        assert_eq!(run("invnorm(0.5)").text, "0");
+        assert!(run("triangle(sin(1);1;1)").text.starts_with("a≈0.841471"));
+        assert_eq!(run("y=piecewise(x^2;x<0;x+1)").notice, Notice::None);
+        assert_eq!(fail("piecewise(x;y<0;1)"), EvaluationError::NotSupported);
+        let view = Viewport { left: -5.0, right: 5.0, bottom: -5.0, top: 5.0, width: 500.0, height: 500.0 };
+        let ends = |source: &str| {
+            let marks = Curve::new(source, AngleUnit::Radians, &[]).unwrap().trace(view).marks;
+            let ends = marks.into_iter().filter(|mark| mark.x == 0.0).map(|mark| (mark.kind, mark.y));
+            ends.collect::<Vec<_>>()
+        };
+        assert_eq!(ends("piecewise(2x;x<0;x+1)"), [(MarkKind::Included, 1.0), (MarkKind::Excluded, 0.0)]);
+        assert_eq!(ends("piecewise(3;x=0;x)"), [(MarkKind::Included, 3.0), (MarkKind::Excluded, 0.0)]);
+        assert!(ends("piecewise(-x+1;x<0;x+1)").iter().all(|(kind, _)| *kind != MarkKind::Included));
+        for circle in ["r=2", "r^2=4"] {
+            let curve = Curve::new(circle, AngleUnit::Radians, &[]).unwrap();
+            assert!(!curve.is_function(), "{circle}");
+            let view = Viewport { left: -3.0, right: 3.0, bottom: -3.0, top: 3.0, width: 600.0, height: 600.0 };
+            let trace = curve.trace(view);
+            let points = trace.branches.iter().flat_map(|branch| branch.chunks(2));
+            assert!(points.map(|p| p[0].hypot(p[1])).all(|r| (r - 2.0).abs() < 1e-9), "{circle}");
+        }
+    }
+
+    #[test]
+    fn intervals_and_tests() {
+        assert_eq!(run("zinterval(50;10;100;0.95)").text, "μ∈(48.04, 51.96), E≈1.95996, z≈1.95996");
+        assert_eq!(run("tinterval(50;10;16;0.95)").text, "μ∈(44.6714, 55.3286), E≈5.32862, t≈2.13145");
+        assert_eq!(run("propinterval(52;100;0.95)").text, "p∈(0.42208, 0.61792), E≈0.0979198, z≈1.95996");
+        assert_eq!(run("ttest(52;50;5;16)").text, "t≈1.6, P(≠)≈0.130445, P(>)≈0.0652225, P(<)≈0.934777");
+        assert_eq!(run("proptest(60;100;0.5)").text, "z≈2, P(≠)≈0.0455003, P(>)≈0.0227501, P(<)≈0.97725");
+        assert_eq!(run("invt(0.975;10)").text, "2.22814");
+        assert_eq!(run("tcdf(-∞;0;7)").text, "0.5");
+        assert_eq!(fail("ttest(52;50;5;1)"), EvaluationError::Undefined);
+    }
+
+    #[test]
+    fn functions_by_pieces() {
+        let f = "piecewise(x^2;x<0;x+1)";
+        assert_eq!(run(&format!("eval({f};-2)")).text, "4");
+        assert_eq!(run(&format!("eval({f};0)")).text, "1");
+        assert_eq!(run(&format!("lim({f};0-)")).text, "0");
+        assert_eq!(run(&format!("lim({f};0+)")).text, "1");
+        assert_eq!(fail(&format!("lim({f};0)")), EvaluationError::Undefined);
+        assert_eq!(run(&format!("int({f};-1;2)")).text, "13/3");
+        assert_eq!(run(&format!("int({f};x;2;-1)")).text, "-13/3");
+        assert_eq!(run("lim(piecewise((x^2-1)/(x-1);x≠1;5;x=1);1)").text, "2");
+        assert_eq!(run("eval(piecewise(x^2;x<0;3;0≤x<2;x;x≥2);1)").text, "3");
+        assert_eq!(run("eval(x^2+1;3)").text, "10");
+        assert_eq!(fail("eval(piecewise(x;x<0);1)"), EvaluationError::Undefined);
+        let view = Viewport { left: -3.0, right: 3.0, bottom: -5.0, top: 5.0, width: 600.0, height: 600.0 };
+        let curve = Curve::new(f, AngleUnit::Radians, &[]).unwrap();
+        assert!(curve.is_function());
+        assert_eq!((curve.at(-2.0), curve.at(2.0)), (4.0, 3.0));
+        // The jump at 0 stays open: no branch crosses it.
+        let drawn = curve.trace(view).branches;
+        assert!(drawn.iter().all(|b| b.iter().step_by(2).all(|x| *x <= 0.0) || b.iter().step_by(2).all(|x| *x >= 0.0)));
+    }
+
+    #[test]
+    fn third_order_equations() {
+        assert_eq!(run("y'''-6y''+11y'-6y=0").text, "y=C₁e^x+C₂e^(3x)+C₃e^(2x)");
+        assert_eq!(run("y'''-3y''+3y'-y=0").text, "y=C₃x^2e^x+C₂xe^x+C₁e^x");
+        assert_eq!(run("y'''+y'=0").text, "y=C₁+C₂cos(x)+C₃sin(x)");
+        assert_eq!(run("y'''-2y''-y'+2y=4").text, "y=C₁e^x+C₂e^(2x)+C₃e^(-x)+2");
+        assert_eq!(run("dsolve(y'''-y'=0;y(0)=3;y'(0)=-1;y''(0)=1)").text, "y=e^(-x)+2");
+    }
+
+    #[test]
+    fn harder_integrals_and_series() {
+        assert_eq!(run("int(1/(2+sin(x));0;2π)").text, "2π√3/3");
+        assert_eq!(run("int(3/(5-4cos(x));x)").text, "2arctan(3tan(x/2))+C");
+        assert_eq!(run("int(sin(x)/x;0;∞)").text, "π/2");
+        assert_eq!(run("int(sin(x)^2/x^2;-∞;∞)").text, "π");
+        assert_eq!(run("sum(x^n;n;0;∞)").text, "1/(1-x), |x|<1");
+        assert_eq!(run("sum(n x^n;n;1;∞)").text, "x/((x-1)^2), |x|<1");
+        assert_eq!(run("sum(x^n/n;n;1;∞)").text, "-ln(1-x), -1≤x<1");
+        assert_eq!(run("sum((-1)^n x^n;n;0;∞)").text, "1/(x+1), |x|<1");
+        assert_eq!(run("sum((-1)^n/√n;n;1;∞)").text, "-0.6048986434");
+    }
+
+    #[test]
+    fn polar_and_parametric_curves() {
+        let view = Viewport { left: -3.0, right: 3.0, bottom: -3.0, top: 3.0, width: 600.0, height: 600.0 };
+        let trace = |source: &str| Curve::new(source, AngleUnit::Radians, &[]).unwrap().trace(view);
+        for source in ["curve(cos(t);sin(t))", "r=1+cos(θ)", "curve(t;t^2;-1;1)", "curve(a cos(t);sin(t))"] {
+            assert_eq!(parts(source, AngleUnit::Radians).unwrap(), [source]);
+            assert!(!trace(source).branches.is_empty(), "{source}");
+        }
+        let circle = trace("curve(cos(t);sin(t))");
+        assert!(circle.branches[0].chunks(2).all(|p| (p[0].hypot(p[1]) - 1.0).abs() < 1e-9));
+        assert_eq!(letters_with_values("curve(a cos(t);sin(t))").unwrap(), ["a"]);
+        assert!(letters_with_values("r=1+cos(θ)").unwrap().is_empty());
+    }
+
+    #[test]
+    fn letters_and_hyperbolic_reciprocals() {
+        assert_eq!(run("expand((a+b)^3)").text, "a^3+3a^2b+3ab^2+b^3");
+        assert_eq!(run("sech(ln(2))").exact, "4/5");
+        assert_eq!(run("csch(ln(2))").exact, "4/3");
+        assert_eq!(run("coth^{-1}(2)").text, run("artanh(1/2)").text);
+    }
+
+    #[test]
+    fn limits_say_what_other_letters_must_avoid() {
+        for source in ["lim(x/y;x;0)", "lim((x^2-y^2)/(x^2+y^2);x;0)", "lim(x/(x+y);x;0)"] {
+            assert!(run(source).latex.contains("y\\ne 0"), "{source}");
+        }
+        assert!(!run("lim(sin(x)/x;0)").latex.contains("\\ne"));
+        assert!(!run("lim((x^2-a^2)/(x-a);x;a)").latex.contains("\\ne"));
     }
 
     #[test]
@@ -446,7 +810,7 @@ mod tests {
         assert_eq!(run("100!/98!").exact, "9900");
         assert_eq!(fail("(-1)!"), EvaluationError::Undefined);
         assert_eq!(run("(1/2)!").exact, "√π/2");
-        assert_eq!(fail("(1/3)!"), EvaluationError::NotSupported);
+        assert_eq!(run("(1/3)!").text, "0.8929795116");
         assert!(run("3248!").display.ends_with("E9997"));
         assert_eq!(fail("3249!"), EvaluationError::OutOfRange);
         assert_eq!(fail("5983!!"), EvaluationError::OutOfRange);

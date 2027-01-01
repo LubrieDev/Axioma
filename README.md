@@ -49,12 +49,14 @@ step-by-step work. Read the [release notes](docs/releases/0.3.0.md) and the
   and trigonometric sums and products.
 - [Complex numbers](docs/user/algebra.md#complex-numbers), conics, statistics, regressions and
   [differential equations](docs/user/algebra.md#differential-equations).
+- [Triangles](docs/user/algebra.md#triangles), [probabilities](docs/user/algebra.md#probability), confidence intervals,
+  hypothesis tests, vectors, gradients and functions by pieces.
 - [Step-by-step work](docs/user/algebra.md#step-by-step) with the name of each rule.
-- [Graphs](docs/user/algebra.md#graphs) of functions, equations and inequalities in x and y, up to
+- [Graphs](docs/user/algebra.md#graphs) of functions, polar and parametric curves, equations and inequalities in x and y, up to
   six at once, with their zeros, extremes and intersections, sliders for other letters and a table of
   values.
 
-Assignments and vector products are not implemented. A keyboard character
+Assignments are not implemented. A keyboard character
 or renderable notation does not implement a CAS operation.
 
 | Input | Exact result | Numerical result |

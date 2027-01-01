@@ -4,23 +4,27 @@
 //! `desarrollo`.
 
 use crate::algebra::*;
+use crate::answer::Writer;
 use crate::calculus::{self, derivative, primitive};
 use crate::expr::{Expr, Trig, add, int, lower, mul, neg, pow, split_coefficient};
 use crate::limit::{self, Limit, Point};
 use crate::matrix::{self, Matrix, is_matrix};
 use crate::num::{Nat, Rational};
 use crate::solve::{Equation, Zeros, zeros};
+use crate::stored::Stored;
 use crate::syntax::{self, Constant, Model, Node, Operation, Relation, Side, main_variable};
-use crate::{AngleUnit, EvaluationError, Options, conic, eval, numbers, ode, print, rewrite, stats};
+use crate::{
+    AngleUnit, EvaluationError, Options, conic, eval, numbers, ode, piecewise, print, rewrite, stats, workings,
+};
 
 type Result<T> = std::result::Result<T, EvaluationError>;
 
-const NONE: EvaluationError = EvaluationError::NotSupported;
+pub(crate) const NONE: EvaluationError = EvaluationError::NotSupported;
 const MAX_STEPS: usize = 40;
 const MAX_ROUNDS: usize = 14;
 const MAX_LATEX: usize = 6000;
 /// Terms of a sum or product worth writing one by one.
-const MAX_TERMS: i64 = 12;
+pub(crate) const MAX_TERMS: i64 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
@@ -74,6 +78,7 @@ pub enum Rule {
     Sums,
     NormalEquations,
     Linearise,
+    LeastSquares,
     Centre,
     // Differential equations
     DirectIntegration,
@@ -88,8 +93,44 @@ pub enum Rule {
     CharacteristicEquation,
     HomogeneousSolution,
     ParticularSolution,
+    /// One unknown of a system in terms of the other.
+    Elimination,
     GeneralSolution,
     InitialConditions,
+    // Triangles
+    AngleSum,
+    CosineRule,
+    SineRule,
+    Area,
+    NoTriangle,
+    // Chance and samples
+    Formula,
+    Standardise,
+    NormalCurve,
+    CriticalValue,
+    Freedom,
+    StandardError,
+    Margin,
+    Hypothesis,
+    Statistic,
+    PValue,
+    InOrder,
+    Median,
+    LowerHalf,
+    UpperHalf,
+    // Vectors and curves
+    PartialDerivative,
+    Eigenvectors,
+    GramSchmidt,
+    JordanChains,
+    /// Differentiates both sides of an equation.
+    BothSides,
+    // Functions by pieces
+    EachPiece,
+    Continuity,
+    SlopesFromEachSide,
+    FromEachSide,
+    SplitIntegral,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,10 +140,10 @@ pub struct Step {
 }
 
 #[derive(Default)]
-struct Trail(Vec<Step>);
+pub(crate) struct Trail(pub Vec<Step>);
 
 impl Trail {
-    fn note(&mut self, rule: Rule, latex: impl Into<String>) {
+    pub fn note(&mut self, rule: Rule, latex: impl Into<String>) {
         let latex = latex.into();
         if self.0.last().is_none_or(|last| last.latex != latex) {
             self.0.push(Step { rule, latex });
@@ -113,22 +154,39 @@ impl Trail {
 /// How the result of an input is reached, or `NotSupported` when there is
 /// nothing to explain.
 pub fn steps(source: &str, options: Options) -> Result<Vec<Step>> {
-    let result = crate::calculate(source, options)?;
-    let node = crate::read(source)?;
+    steps_with(source, options, &[])
+}
+
+pub fn steps_with(source: &str, options: Options, stored: &[Stored]) -> Result<Vec<Step>> {
+    let result = crate::calculate_with(source, options, stored)?;
+    let node = crate::read_with(source, options, stored)?.node;
     let node = node.ungrouped();
     let degrees = options.angle == AngleUnit::Degrees;
     let mut trail = Trail::default();
     if ode::is_differential(node) {
         trail.note(Rule::Given, syntax::to_latex(node));
-        for step in ode::solve(node, degrees)?.trail {
+        for step in ode::trail(node, degrees)? {
             trail.note(step.rule, step.latex);
         }
         if trail.0.last().is_none_or(|last| !matches!(last.rule, Rule::GeneralSolution | Rule::InitialConditions)) {
             trail.note(Rule::Result, result.latex);
         }
     } else {
-        explain(&mut trail, node, degrees)?;
-        trail.note(Rule::Result, result.latex);
+        match piecewise::gathered(node, degrees)? {
+            Some(changed) if !differentiates(node) => {
+                trail.note(Rule::Given, syntax::to_latex(node));
+                trail.note(Rule::EachPiece, syntax::to_latex(&changed));
+                if piecewise::arguments(&changed).is_none() {
+                    let mut rest = Trail::default();
+                    explain(&mut rest, &changed, degrees)?;
+                    trail.0.extend(rest.0.into_iter().skip_while(|step| step.rule == Rule::Given));
+                }
+            }
+            _ => explain(&mut trail, node, degrees)?,
+        }
+        if !result.latex.is_empty() {
+            trail.note(Rule::Result, result.latex);
+        }
     }
     for step in &mut trail.0 {
         step.latex = syntax::commands(&step.latex);
@@ -139,9 +197,15 @@ pub fn steps(source: &str, options: Options) -> Result<Vec<Step>> {
     Ok(trail.0)
 }
 
+/// The derivative of a function by pieces has a working of its own.
+fn differentiates(node: &Node) -> bool {
+    matches!(node, Node::Call { operation: Operation::Derivative, arguments, .. } if arguments.len() == 1)
+}
+
 fn explain(trail: &mut Trail, node: &Node, degrees: bool) -> Result<()> {
     let go = |node: &Node| lower(node, degrees);
     match node {
+        _ if piecewise::arguments(node).is_some() => Err(NONE),
         Node::Compare(left, relation, right) => {
             trail.note(Rule::Given, syntax::to_latex(node));
             let v = main_variable(node);
@@ -171,14 +235,14 @@ fn explain(trail: &mut Trail, node: &Node, degrees: bool) -> Result<()> {
 
 /// Whether a sine or its like takes an unknown, whose slope in degrees is
 /// not the one that the rules give.
-fn waves(value: &Expr) -> bool {
+pub(crate) fn waves(value: &Expr) -> bool {
     match value {
         Expr::Trig(_, x) | Expr::Arc(_, x) => x.has_unknowns(),
         other => other.children().into_iter().any(waves),
     }
 }
 
-fn called(
+pub(crate) fn called(
     trail: &mut Trail,
     node: &Node,
     (operation, v, side): (Operation, char, Side),
@@ -191,6 +255,9 @@ fn called(
         operation,
         Operation::Derivative | Operation::Integral | Operation::Limit | Operation::Taylor | Operation::Tangent
     );
+    if calculus && (piecewise::arguments(body).is_some() || piecewise::gathered(body, degrees)?.is_some()) {
+        return workings::explained(trail, node, (operation, v, side), arguments, degrees);
+    }
     if degrees && calculus && waves(&go(body)?) {
         return Err(NONE);
     }
@@ -321,36 +388,38 @@ fn called(
         Operation::Eigenvalues => {
             let matrix = matrix::evaluate(body, degrees)?.matrix;
             given(trail);
-            let characteristic = matrix.characteristic()?;
-            let unknown = Expr::Var('λ');
-            let wide = print::latex(&from_poly(&characteristic, &unknown)?);
-            trail.note(Rule::CharacteristicPolynomial, format!("\\det(\\lambda I-A)={wide}=0"));
-            trail.note(
-                Rule::ZeroProduct,
-                format!("{}=0", print::latex(&factored(&from_poly(&characteristic, &unknown)?)?)),
-            );
-            Ok(())
+            characteristic(trail, &matrix)
         }
         Operation::Conic => conic_section(trail, body, degrees),
         Operation::Mean | Operation::Variance(_) | Operation::Deviation(_) => {
             spread(trail, operation, &stats::numbers(arguments, degrees)?)
         }
         Operation::Regression(model) => fitted(trail, model, arguments, degrees),
-        _ => Err(NONE),
+        _ => workings::explained(trail, node, (operation, v, side), arguments, degrees),
     }
 }
 
+/// The characteristic polynomial and then its factors.
+pub(crate) fn characteristic(trail: &mut Trail, matrix: &Matrix) -> Result<()> {
+    let characteristic = matrix.characteristic()?;
+    let unknown = Expr::Var('λ');
+    let wide = print::latex(&from_poly(&characteristic, &unknown)?);
+    trail.note(Rule::CharacteristicPolynomial, format!("\\det(\\lambda I-A)={wide}=0"));
+    trail.note(Rule::ZeroProduct, format!("{}=0", print::latex(&factored(&from_poly(&characteristic, &unknown)?)?)));
+    Ok(())
+}
+
 /// A factor of a product, in brackets when it needs them.
-fn wrapped(value: &Expr) -> String {
+pub(crate) fn wrapped(value: &Expr) -> String {
     let shown = print::latex(value);
     if matches!(value, Expr::Add(_)) || shown.starts_with('-') { bracketed(&shown) } else { shown }
 }
 
-fn bracketed(shown: &str) -> String {
+pub(crate) fn bracketed(shown: &str) -> String {
     format!("\\left({shown}\\right)")
 }
 
-fn joined(terms: impl Iterator<Item = String>) -> String {
+pub(crate) fn joined(terms: impl Iterator<Item = String>) -> String {
     let mut line = String::new();
     for term in terms {
         if !line.is_empty() && !term.starts_with('-') {
@@ -715,7 +784,7 @@ fn bracketed_sum(shown: &str, value: &Expr) -> String {
     if matches!(value, Expr::Add(_)) { bracketed(shown) } else { shown.to_owned() }
 }
 
-fn rows(lines: &str) -> String {
+pub(crate) fn rows(lines: &str) -> String {
     format!("\\begin{{array}}{{@{{}}l@{{}}}}{lines}\\end{{array}}")
 }
 
@@ -765,6 +834,15 @@ fn approached(trail: &mut Trail, f: &Expr, v: char, at: &Node, side: Side, degre
 }
 
 fn compared(trail: &mut Trail, equation: Equation, relation: Relation, complex: bool) -> Result<()> {
+    let writer = Writer {
+        options: Options {
+            angle: if equation.degrees { AngleUnit::Degrees } else { AngleUnit::Radians },
+            ..Options::default()
+        },
+    };
+    if workings::equation(trail, &writer, (equation.left, relation, equation.right), equation.v)?.is_some() {
+        return Ok(());
+    }
     let v = equation.v;
     if relation == Relation::NotEqual {
         return Err(NONE);
@@ -1035,7 +1113,7 @@ fn replaced(trail: &mut Trail, equations: &[Expr], names: &[char], radians: bool
 }
 
 /// A matrix with a line before the column `split`.
-fn grid(rows: &[Vec<Expr>], split: Option<usize>) -> String {
+pub(crate) fn grid(rows: &[Vec<Expr>], split: Option<usize>) -> String {
     let width = rows.first().map_or(0, Vec::len);
     let left = split.unwrap_or(width);
     let bar = if split.is_some() { "|" } else { "" };
@@ -1045,7 +1123,7 @@ fn grid(rows: &[Vec<Expr>], split: Option<usize>) -> String {
     format!("\\left[\\begin{{array}}{{{columns}}}{}\\end{{array}}\\right]", lines.join("\\\\"))
 }
 
-fn reduced(trail: &mut Trail, matrix: &Matrix, split: Option<usize>) -> Result<()> {
+pub(crate) fn reduced(trail: &mut Trail, matrix: &Matrix, split: Option<usize>) -> Result<()> {
     trail.note(if split.is_some() { Rule::AugmentedMatrix } else { Rule::Given }, grid(&matrix.rows, split));
     for (operations, rows) in matrix.reduction()? {
         let shown = format!("{}\\\\[4pt]{}", operations.join(",\\;"), grid(&rows, split));
@@ -1280,6 +1358,16 @@ fn fitted(trail: &mut Trail, model: Model, arguments: &[Node], degrees: bool) ->
         }
         Model::Logarithmic => {
             trail.note(Rule::Linearise, "y=a+b\\,\\ln x\\;\\Rightarrow \\;y=a+b\\,t,\\quad t=\\ln x");
+            return Ok(());
+        }
+        Model::Sinusoidal => {
+            trail.note(Rule::Formula, "y=a\\sin(bx+c)+d");
+            trail.note(Rule::LeastSquares, "\\min \\sum \\left(y_{i}-a\\sin(bx_{i}+c)-d\\right)^{2}");
+            return Ok(());
+        }
+        Model::Logistic => {
+            trail.note(Rule::Formula, "y=\\frac{c}{1+a\\,e^{-bx}}");
+            trail.note(Rule::LeastSquares, "\\min \\sum \\left(y_{i}-\\frac{c}{1+a\\,e^{-bx_{i}}}\\right)^{2}");
             return Ok(());
         }
     };

@@ -34,6 +34,9 @@ pub enum MarkKind {
     Intercept,
     /// A point of the relation with nothing else around it.
     Isolated,
+    /// An end of a stretch at a jump that belongs to the curve, and one that does not.
+    Included,
+    Excluded,
 }
 
 #[derive(Clone, Copy, Debug)]

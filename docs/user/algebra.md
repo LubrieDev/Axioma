@@ -8,7 +8,9 @@ equations, and inside an integral `d` is never a letter.
 Everything can be written in the LaTeX used in notes such as Obsidian's; see
 [what is read](expressions.md#supported-latex). Press ⇆ on the scientific
 keypad twice for algebra and calculus, three times for rewriting expressions, four times for matrices,
-series and integers, and five times for complex numbers, differential equations, conics and data.
+series and integers, and five times for complex numbers, differential equations, conics and data. The
+next pages hold geometry, vectors and probability; curves and sequences; functions by pieces and tests;
+and letters, systems and more matrices.
 The keys write the same LaTeX, and `( )` moves to the
 next place in the order it is read: for `Σ`, the start, the end and then the term.
 The bounds of `∫` may stay empty.
@@ -52,6 +54,17 @@ Every exact root is tried in the equation as written, so squaring or cancelling
 never adds a false one. When no exact method applies, roots are searched
 between −100 and 100 and the result says so: others may exist outside.
 
+## Values kept in letters
+
+`5→a` keeps 5 in a when **=** is pressed, and later calculations use it: `2a+1` is then 11, with `a = 5`
+written next to the result. `→` may also be typed as `->`, and a value may come from the letters
+themselves, as in `2a→a`. Matrices and the solution of an equation, as in `x+3=5→a`, can be kept too.
+Any letter but x and y can keep a value; those stay free for functions and equations. In
+`Σ`, `∫` and other operations that name a letter, and when an equation would be left without
+an unknown, the letter keeps its usual meaning.
+
+**Stored letters**, in the overflow menu, lists the values and clears them.
+
 ## Expressions with letters
 
 `(x+1)(x-2)` simplifies to `x^2-x-2`. `factor(x^2-5x+6)` gives `(x-2)(x-3)` and,
@@ -93,13 +106,14 @@ the rational numbers, so `1/(x^2-2)` stays whole; with letters it needs factors 
 | `\prod_{n=1}^{5} n` | `prod(n;n;1;5)` | `120` |
 
 A sum, product or limit may name any letter but `d` and `e`, as in
-`\sum_{i=0}^5 i`. With a value on the other side it is checked:
+`\sum_{i=0}^5 i`. A limit says what the other letters must avoid: `lim(x/y;x;0)` is 0 with `y ≠ 0`. With a value on the other side it is checked:
 `\sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}` is ✓ True.
 
 `\infty`, `∞` or `inf` can be a limit. Infinite series are exact when the term is a quotient
 of polynomials times a power `rⁿ`, or a polynomial times `rⁿ` over a factorial, and
 its sum is known. Others that surely converge, such as Σ1/n³, are added up in
-decimals. An area without an exact form is a double-precision
+decimals. A power series such as `\sum_{n=0}^{\infty} x^n` comes with the values of x where it
+converges: `1/(1-x), |x|<1`. An area without an exact form is a double-precision
 approximation, shown with ≈ and a note; unlike every other decimal in Axioma,
 its digits are not proven. An integral or series without a value Diverges.
 
@@ -108,7 +122,7 @@ carries a factor π/180. Use RAD for calculus.
 
 ## Differential equations
 
-An equation with `y'`, `y''` or `\frac{dy}{dx}` is solved for y as a function of x. `C`, `C₁` and `C₂` are
+An equation with `y'`, `y''`, `y'''` or `\frac{dy}{dx}` is solved for y as a function of x. `C`, `C₁`, `C₂` and `C₃` are
 the constants; initial conditions after semicolons settle them.
 
 | Input | Result |
@@ -119,17 +133,29 @@ the constants; initial conditions after semicolons settle them.
 | `y'=y;y(0)=3` | `y=3e^x` |
 | `y''-3y'+2y=e^(3x)` | `y=C₁e^(2x)+C₂e^x+e^(3x)/2` |
 | `y''+4y=0;y(0)=1;y'(0)=2` | `y=sin(2x)+cos(2x)` |
+| `y'''-3y''+3y'-y=0` | `y=C₃x^2e^x+C₂xe^x+C₁e^x` |
+
+Two equations with `x'` and `y'` make a system, solved for x and y as functions of t:
+
+| Input | Result |
+| --- | --- |
+| `x'=x+2y;y'=3x+2y` | `x=2C₁e^(4t)+C₂e^(-t)` and `y=3C₁e^(4t)-C₂e^(-t)` |
+| `x'=y;y'=-x;x(0)=1;y(0)=0` | `x=cos(t)`, `y=-sin(t)` |
+
+Systems are linear with constant coefficients, and take both initial conditions or none.
 
 First order: linear, separable, Bernoulli, exact and homogeneous equations. Second order: linear
-with constant coefficients. Others are Not supported. When y cannot be isolated, the answer is an
+with constant coefficients. Third order: linear with rational coefficients, when the characteristic
+equation has a rational root. Others are Not supported. When y cannot be isolated, the answer is an
 equation in x and y. The solution is put back into the equation before it is shown.
 
 ## Step by step
 
 **Step by step**, in the overflow menu, shows how a result is reached, with the name of each rule:
 derivatives, integrals, limits, Taylor polynomials, equations, inequalities, systems, differential
-equations, matrices, gcd, factoring, partial fractions, completed squares, conics, and statistics. The first button copies everything as
-LaTeX. The entry is off when there is nothing to explain, such as plain arithmetic or roots found
+equations, matrices, vectors, gcd, factoring, partial fractions, completed squares, conics, triangles,
+statistics, probabilities, intervals and tests, gradients, arc lengths, implicit derivatives and functions
+by pieces. The first button copies everything as LaTeX. The entry is off when there is nothing to explain, such as plain arithmetic or roots found
 by search.
 
 ## Taylor polynomials and tangents
@@ -158,6 +184,9 @@ matrix, and `( )` moves from entry to entry.
 | `\det(A)`, `\|A\|` | Determinant |
 | `tr(A)`, `rank(A)`, `rref(A)` | Trace, rank and reduced row echelon form |
 | `eig(A)` | Eigenvalues, real and complex; the real ones with their eigenvectors |
+| `lu(A)` | `L` and `U`, with `P` when rows have to change places |
+| `qr(A)` | `Q`, with orthonormal columns, and `R`, triangular |
+| `jordan(A)` | `P` and `J`, the Jordan form, when every eigenvalue is real and exact |
 | `A\begin{bmatrix} x \\ y \end{bmatrix}=B` | Solved as a system |
 
 Entries may have letters, with the condition an inverse needs written below it. `rank` and `rref`
@@ -194,9 +223,88 @@ equation with the centre, axes, vertices, foci, eccentricity, asymptotes or dire
 | `linreg(0;1;1;3;2;5)` | `y=2x+1; r=1; R²=1` |
 | `quadreg(...)`, `cubicreg(...)` | A polynomial of degree 2 or 3 |
 | `expreg(...)`, `logreg(...)`, `powreg(...)` | `ae^(bx)`, `a+b·ln(x)`, `ax^b` |
+| `sinreg(...)`, `logisticreg(...)` | `a·sin(bx+c)+d`, `c/(1+ae^(-bx))` |
 
 A regression takes its points one after another, `x;y;x;y`, or as a matrix with a point in each row.
-The first three are exact. The last three fit a line to the logarithms.
+The first three are exact. The next three fit a line to the
+logarithms. The last two are found by successive approximations in double precision; `logisticreg` is Not
+supported when the data do not show where the growth levels off.
+
+## Probability
+
+| Input | Result |
+|---|---|
+| `binompdf(10;0.3;3)` | Chance of exactly 3 successes in 10 trials |
+| `binomcdf(10;0.3;3)` | Chance of at most 3 |
+| `normalcdf(60;80;70;5)` | Area between 60 and 80 with mean 70 and deviation 5 |
+| `invnorm(0.9;100;15)` | Value with 90 % of the area to its left |
+| `quartiles(2;4;4;5;7;9;11)` | `Q1=4, Q2=5, Q3=9` and the interquartile range |
+
+Without a mean and deviation the normal curve is the standard one, and `∞` may be a limit. The
+quartiles are the medians of the halves, leaving out the middle value of an odd list.
+
+Student's t has `tcdf(a;b;df)` and `invt(p;df)`, with the degrees of freedom last.
+
+| Input | Result |
+|---|---|
+| `zinterval(50;10;100;0.95)` | Interval for μ from the mean, the known deviation, the size and the level |
+| `tinterval(50;10;16;0.95)` | The same with the deviation of the sample |
+| `propinterval(52;100;0.95)` | Interval for p from the successes and the size |
+| `ztest(52;50;10;100)` | Test of μ = 50 with mean 52, known deviation 10 and size 100 |
+| `ttest(52;50;5;16)` | The same with the deviation of the sample |
+| `proptest(60;100;0.5)` | Test of p = 0.5 with 60 successes in 100 |
+
+An interval also gives its margin `E` and the critical value. A test gives the statistic and three
+p-values, `P(≠)`, `P(>)` and `P(<)`: take the one of your alternative hypothesis.
+
+## Triangles
+
+`triangle(…)` takes three parts of a triangle and gives all sides, angles and the area `S`. Angles
+are the values written with `°`; side `a` faces angle `A`. The place of the parts says the case:
+
+| Input | Known |
+|---|---|
+| `triangle(3;4;5)` | Three sides `a`, `b`, `c` |
+| `triangle(3;90°;4)` | Two sides and the angle between them |
+| `triangle(7;10;30°)` | Sides `a`, `b` and angle `A`; both triangles when there are two |
+| `triangle(30°;5;60°)` | Angle `A`, side `c` between, angle `B` |
+| `triangle(30°;60°;5)` | Angles `A`, `B` and side `a` |
+
+Angles come in degrees, or in degrees, minutes and seconds when the input uses them.
+
+## Vectors
+
+Vectors are rows or columns of a matrix: `dot(u;v)`, `cross(u;v)` (three entries) and `norm(u)`.
+For a square matrix, `charpoly(A)` is its characteristic polynomial and `diag(A)` gives `P` and `D`
+with `A=PDP⁻¹`, or `∄P` when there is none. `nullspace(A)` lists a basis of the solutions of `Ax=0`.
+
+## Gradients, slopes, lengths and sequences
+
+`grad(x^2y)` gives the partial derivatives as a column, and `∂/∂y(…)` or `diff(…;y)` one of them.
+`arclength(f;a;b)` is the length of `y=f(x)`, and `arclength(x(t);y(t);a;b)` that of a path, with
+angles in radians. `seq(n^2;1;6)` lists the terms of a sequence.
+
+`implicit(x^2+y^2=25)` is `dy/dx=-x/y`, the slope of the curve that an equation in x and y draws, and
+`implicit(x^2+y^2=25;3;4)` its value at a point, which must be on the curve.
+
+## Functions by pieces
+
+`piecewise(x^2;x<0;x+1;x>=0)` pairs each value with its condition; a last value without one holds
+everywhere else. Where two conditions overlap, the first wins. A condition compares x with numbers,
+as in `x<0`, `0<=x<2` or `x≠1`. `\begin{cases}`
+with a condition in each row is read the same way.
+
+| Input, with f such a function | Result |
+|---|---|
+| `eval(f;-2)` | Its value at −2; `eval` takes any other expression too |
+| `lim(f;0-)`, `lim(f;0+)`, `lim(f;0)` | Limits from each side, and Undefined when they differ |
+| `int(f;-1;2)` | The area, piece by piece |
+| `diff(f)` | The slope of each piece, without the points that have none |
+| `f=4`, `f>4` | The solutions that fall in the stretch of their piece |
+| `2f+1`, `f^2`, `f+g` | A function by pieces again, cut wherever f or g is |
+
+**Graph** draws each piece over its own stretch. At a jump, a filled point belongs to the curve and a
+hollow one does not.
 
 ## Integers
 
@@ -216,6 +324,9 @@ or by commas that cannot be decimal marks: `\max(1, 2)`, but not `max(1,2)`, whi
 one argument, 1.2.
 
 ## Graphs
+
+`r=1+cos(θ)`, `r=2` and `r^2=4cos(2θ)` draw polar curves, and `curve(x(t);y(t))` a parametric one. Both go around angles six
+times over; `curve(t;t^2;-2;2)` says where the letter starts and ends.
 
 **Graph**, in the overflow menu, draws what is on the display. With an empty display it opens the
 last list of curves that you edited.

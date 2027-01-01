@@ -15,6 +15,11 @@ class CalculationResult(
     @JvmField val latex: String,
     @JvmField val exactDisplay: Boolean,
     @JvmField val notice: Notice = Notice.NONE,
+    /** The letter of `5→a`, and the value to keep in it. */
+    @JvmField val letter: String? = null,
+    @JvmField val value: String = "",
+    /** The letters read with a value kept before. */
+    @JvmField val used: List<String> = emptyList(),
 ) {
     /** Solutions and truth values answer a question; they do not equal it. */
     val isStatement: Boolean get() = notice in STATEMENTS || STATEMENT.containsMatchIn(text)
@@ -77,6 +82,7 @@ class SyntaxException(
         SyntaxIssue.UNEXPECTED -> R.string.syntax_unexpected
         SyntaxIssue.UNEXPECTED_ELEMENT -> R.string.syntax_unexpected_element
         SyntaxIssue.UNEXPECTED_SEMICOLON -> R.string.syntax_unexpected_semicolon
+        SyntaxIssue.AXIS_LETTER -> R.string.syntax_axis_letter
         SyntaxIssue.MISSING_OPERATOR -> R.string.syntax_missing_operator
         SyntaxIssue.MISSING_OPERAND -> R.string.syntax_missing_operand
         SyntaxIssue.MISSING_BRACES -> R.string.syntax_missing_braces

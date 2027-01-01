@@ -8,6 +8,7 @@ use crate::answer::{Writer, again, decimal_of, lines, result};
 use crate::calculus::solve_linear;
 use crate::eval;
 use crate::expr::{Expr, add, int, ln, lower, mul, pow};
+use crate::nonlinear;
 use crate::num::Rational;
 use crate::operate::{Outcome, listed};
 use crate::poly::to_f64;
@@ -61,7 +62,7 @@ fn order(a: &Expr, b: &Expr) -> Result<Ordering> {
     }
 }
 
-fn sorted(mut values: Vec<Expr>) -> Result<Vec<Expr>> {
+pub fn sorted(mut values: Vec<Expr>) -> Result<Vec<Expr>> {
     let mut failure = None;
     values.sort_by(|a, b| {
         order(a, b).unwrap_or_else(|error| {
@@ -260,8 +261,73 @@ impl Fit {
     }
 }
 
+/// The parameters of a curve that no logarithm turns into a line, and the share it explains.
+pub fn curved(model: Model, arguments: &[Node], degrees: bool) -> Result<(Vec<f64>, f64)> {
+    let (points, _) = points(arguments, degrees)?;
+    let points: Vec<(f64, f64)> = points.iter().map(|(x, y)| (to_f64(x), to_f64(y))).collect();
+    let mut found = nonlinear::fit(model, &points)?;
+    let middle = points.iter().map(|(_, y)| y).sum::<f64>() / points.len() as f64;
+    let spread: f64 = points.iter().map(|(_, y)| (y - middle).powi(2)).sum();
+    let share = 1.0 - nonlinear::missed(model, &found, &points) / spread;
+    // The x inside sin(…) stands for degrees there.
+    if degrees && model == Model::Sinusoidal {
+        found[1] = found[1].to_degrees();
+        found[2] = found[2].to_degrees();
+    }
+    Ok((found, share))
+}
+
+fn curve(writer: &Writer, model: Model, arguments: &[Node]) -> Result<Calculation> {
+    let (found, share) = curved(model, arguments, writer.degrees())?;
+    let largest = found.iter().fold(0.0, |a: f64, b| a.max(b.abs()));
+    let digits = FIT_DIGITS.min(writer.options.digits);
+    let shown = |value: f64| {
+        // What rounding leaves of a zero.
+        let value = if value.abs() < 1e-11 * largest { 0.0 } else { value };
+        crate::format::Decimal::of_rational(&decimal_of(value), digits)
+    };
+    let (mut latex, mut text) = (String::new(), String::new());
+    let mut write = |a: &str, b: &str| {
+        latex.push_str(a);
+        text.push_str(b);
+    };
+    let scale = |value: f64| {
+        let shown = shown(value);
+        match shown.text().as_str() {
+            "1" => (String::new(), String::new()),
+            "-1" => ("-".into(), "-".into()),
+            _ => (shown.latex(), shown.text()),
+        }
+    };
+    let signed = |value: f64| {
+        let shown = shown(value);
+        let sign = if shown.text().starts_with('-') { "" } else { "+" };
+        let nothing = shown.text() == "0";
+        let line = |text: String| if nothing { String::new() } else { format!("{sign}{text}") };
+        (line(shown.latex()), line(shown.text()))
+    };
+    if model == Model::Sinusoidal {
+        let ([a, b], [c, d]) = ([scale(found[0]), scale(found[1])], [signed(found[2]), signed(found[3])]);
+        write(&format!("{}\\sin({}x{}){}", a.0, b.0, c.0, d.0), &format!("{}sin({}x{}){}", a.1, b.1, c.1, d.1));
+    } else {
+        let (a, b, c) = (scale(found[0]), scale(-found[1]), shown(found[2]));
+        write(
+            &format!("\\frac{{{}}}{{1+{}\\,e^{{{}x}}}}", c.latex(), a.0, b.0),
+            &format!("{}/(1+{}e^({}x))", c.text(), a.1, b.1),
+        );
+    }
+    let size = crate::format::Decimal::of_rational(&decimal_of(share), 6);
+    let mark = if (to_f64(&size.to_rational()) - share).abs() < 1e-13 { ("=", "=") } else { ("\\approx ", "≈") };
+    let rows = [format!("y\\approx {latex}"), format!("R^{{2}}{}{}", mark.0, size.latex())];
+    let words = format!("y≈{text}; R²{}{}", mark.1, size.text());
+    Ok(result(lines(&rows, 'l'), words, again(&text), false, Notice::None))
+}
+
 /// y = 2x + 1 with how well it fits below.
 pub fn regression(writer: &Writer, model: Model, arguments: &[Node]) -> Result<Calculation> {
+    if matches!(model, Model::Sinusoidal | Model::Logistic) {
+        return curve(writer, model, arguments);
+    }
     let fit = fit(model, arguments, writer.degrees())?;
     let exact = fit.exact
         && writer.options.format == ResultFormat::Exact

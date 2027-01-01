@@ -12,8 +12,12 @@ Paths are relative to the root. This map describes active code, not proposed fea
 | `crates/core/src/rewrite.rs` | Partial fractions, completed squares, logarithms, and sines and cosines as sums or products |
 | `crates/core/src/calculus.rs`, `limit.rs`, `series.rs`, `operate.rs` | Derivatives, primitives, limits, infinite series, and the operations written by name |
 | `crates/core/src/matrix.rs`, `taylor.rs`, `numbers.rs` | Matrices, exact power series, primes, congruences and continued fractions |
-| `crates/core/src/complex.rs`, `conic.rs`, `stats.rs`, `ode.rs` | Complex numbers and roots, conics, statistics with regressions, and differential equations |
-| `crates/core/src/steps.rs` | The working behind a result, as rules and LaTeX |
+| `crates/core/src/complex.rs`, `conic.rs`, `stats.rs`, `ode.rs`, `ode/couple.rs` | Complex numbers and roots, conics, statistics with regressions, and differential equations with systems of two |
+| `crates/core/src/decomposition.rs`, `nonlinear.rs`, `stored.rs` | LU, QR and Jordan; sinusoidal and logistic fits; values kept in letters |
+| `crates/core/src/angle.rs`, `triangle.rs` | Degrees, minutes and seconds, and triangles from three parts |
+| `crates/core/src/chance.rs`, `inference.rs` | Binomial and normal probabilities, quartiles, Student's t, intervals and hypothesis tests |
+| `crates/core/src/piecewise.rs` | Functions by pieces: where each piece holds, their arithmetic, slopes and equations |
+| `crates/core/src/steps.rs`, `workings.rs` | The working behind a result, as rules and LaTeX |
 | `crates/core/src/solve.rs`, `answer.rs` | Equations, inequalities, systems, and how their answers are written |
 | `crates/core/src/real.rs` | Double-precision evaluation and quadrature |
 | `crates/core/src/trace.rs`, `plot.rs` | Functions as polylines; relations, regions, notable points and intersections |
@@ -32,9 +36,9 @@ Paths are relative to the root. This map describes active code, not proposed fea
 | `HistoryPanel.kt` | Past calculations in the place of the keypad |
 | `ExpressionEditor.kt`, `KeyboardView.kt`, `KeyboardLayouts.kt` | Source editor and its keyboard, adapted from Tactus |
 | `Ordo.kt`, `OrdoControls.kt`, `Sheets.kt` | Ordo surfaces, the Fluvent faces, segmented control, switch, slider, menu and modal |
-| `SettingsSheet.kt`, `StepsSheet.kt` | Preferences and credits; the steps of a result |
+| `SettingsSheet.kt`, `StepsSheet.kt`, `LettersSheet.kt` | Preferences and credits; the steps of a result; the stored letters |
 | `Appearance.kt` | Theme and language of Axioma alone, on every Android version |
-| `FormulaView.kt`, `MathText.kt`, `MathGlyphs.kt`, `LaunchScreen.kt` | Offline presentation, unfinished input, cached formula images and startup |
+| `FormulaView.kt`, `MathText.kt`, `PlainMath.kt`, `MathGlyphs.kt`, `LaunchScreen.kt` | Offline presentation, unfinished input, formulas as plain text, cached formula images and startup |
 | `app/src/main/assets/renderer/` | Own HTML/JS and pinned MathJax/font assets |
 | `app/src/main/res/`, `app/src/main/AndroidManifest.xml` | Strings, themes, vectors, permissions and launcher |
 | `artwork/` | Editable SVGs and maintained design specifications |

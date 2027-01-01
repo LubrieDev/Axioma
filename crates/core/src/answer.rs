@@ -3,19 +3,23 @@
 //! solutions, intervals and infinities, written for the display.
 
 use crate::algebra::{Cross, cross, div, simplified, substitute};
+use crate::chance;
 use crate::complex;
 use crate::conic;
 use crate::eval;
 use crate::expr::{self, Expr, mul};
 use crate::format::Decimal;
+use crate::inference;
 use crate::matrix::{self, Worked, is_matrix};
 use crate::num::Rational;
 use crate::ode;
 use crate::operate::{self, Outcome};
+use crate::piecewise;
 use crate::real::{Real, estimate};
 use crate::solve::{self, Condition, Equation, Interval, Root, Special, Stretches, Tried, Zeros};
 use crate::stats;
 use crate::syntax::{self, Node, Operation, Relation};
+use crate::triangle;
 use crate::{AngleUnit, Calculation, EvaluationError, Notice, Options, ResultFormat, presentable, print};
 
 type Result<T> = std::result::Result<T, EvaluationError>;
@@ -149,7 +153,21 @@ pub fn result(latex: String, text: String, continuation: String, exact: bool, no
         latex,
         exact_display: exact,
         notice,
+        kept: None,
+        used: Vec::new(),
     }
+}
+
+/// A value in double precision.
+pub fn decimal(value: f64, options: Options) -> Result<Calculation> {
+    if value.is_nan() {
+        return Err(EvaluationError::Undefined);
+    }
+    if value.is_infinite() {
+        return Err(EvaluationError::OutOfRange);
+    }
+    let shown = Decimal::of_rational(&decimal_of(value), DOUBLE_DIGITS.min(options.digits));
+    Ok(result(format!("\\approx {}", shown.latex()), shown.text(), shown.text(), false, Notice::None))
 }
 
 pub fn build(node: &Node, options: Options, source: &str) -> Result<Calculation> {
@@ -166,6 +184,40 @@ pub fn build(node: &Node, options: Options, source: &str) -> Result<Calculation>
     }
     match node {
         Node::Call { operation: Operation::Conic, arguments, .. } => conic::build(&writer, &arguments[0]),
+        Node::Call { operation: Operation::Triangle, arguments, .. } => triangle::build(&writer, arguments),
+        // A path has no value: it is shown as its two coordinates, to be drawn.
+        Node::Call { operation: Operation::Path, arguments, .. } => {
+            let coordinate = |name: char, node: &Node| format!("{name}={}", syntax::to_latex(node));
+            let latex = lines(&[coordinate('x', &arguments[0]), coordinate('y', &arguments[1])], 'l');
+            Ok(result(latex, source.to_owned(), String::new(), true, Notice::None))
+        }
+        Node::Call {
+            operation:
+                operation @ (Operation::BinomialChance(_)
+                | Operation::NormalArea
+                | Operation::NormalPoint
+                | Operation::Quartiles),
+            arguments,
+            ..
+        } => chance::build(&writer, *operation, arguments),
+        Node::Call {
+            operation:
+                operation @ (Operation::StudentArea
+                | Operation::StudentPoint
+                | Operation::ZInterval
+                | Operation::TInterval
+                | Operation::ProportionInterval
+                | Operation::ZTest
+                | Operation::TTest
+                | Operation::ProportionTest),
+            arguments,
+            ..
+        } => inference::build(&writer, *operation, arguments),
+        // Defined by pieces, it has no single value: it is shown, to be drawn.
+        shown if piecewise::arguments(shown).is_some() => {
+            piecewise::pieces(piecewise::arguments(shown).unwrap_or_default(), writer.degrees())?;
+            Ok(result(syntax::to_latex(node.ungrouped()), source.to_owned(), String::new(), true, Notice::None))
+        }
         Node::Call { operation: Operation::Regression(model), arguments, .. } => {
             stats::regression(&writer, *model, arguments)
         }
@@ -195,9 +247,12 @@ pub fn shown(writer: &Writer, node: &Node, outcome: Outcome, source: &str) -> Re
             Ok(result(format!("{sign}\\infty"), format!("{sign}∞"), String::new(), true, Notice::None))
         }
         Outcome::Decimal(value) => {
-            let shown = Decimal::of_rational(&decimal_of(value), DOUBLE_DIGITS.min(options.digits));
-            let latex = format!("\\approx {}", shown.latex());
-            Ok(result(latex, shown.text(), shown.text(), false, Notice::Quadrature))
+            let notice = if matches!(node, Node::Call { operation: Operation::Gamma, .. }) {
+                Notice::None
+            } else {
+                Notice::Quadrature
+            };
+            Ok(Calculation { notice, ..decimal(value, options)? })
         }
         Outcome::Primitive(found) => {
             let shown = if matches!(found, Expr::Add(_)) { found } else { simplified(&found) };
@@ -380,8 +435,6 @@ pub fn decimal_of(value: f64) -> Rational {
     if value < 0.0 { q.neg() } else { q }
 }
 
-/// Points and ranges that the input leaves out and the result no longer shows:
-/// (x² − 1)/(x − 1) is x + 1 only for x ≠ 1.
 /// The denominators of an expression with several letters that no longer show.
 fn cancelled(conditions: &[Condition], shown: &Expr) -> Vec<String> {
     let mut written = Vec::new();
@@ -396,8 +449,19 @@ fn cancelled(conditions: &[Condition], shown: &Expr) -> Vec<String> {
     written
 }
 
+/// Points and ranges that the input leaves out and the result no longer shows:
+/// (x² − 1)/(x − 1) is x + 1 only for x ≠ 1.
 fn excluded(node: &Node, shown: &Expr, degrees: bool) -> Vec<String> {
+    excluded_within(node, shown, degrees, &|_| true)
+}
+
+/// The same for what holds only at some values of the letter.
+pub fn excluded_within(node: &Node, shown: &Expr, degrees: bool, within: &dyn Fn(f64) -> bool) -> Vec<String> {
     let body = match node {
+        Node::Call { operation: Operation::Limit, variable, arguments, .. } => {
+            let v = variable.unwrap_or_else(|| syntax::main_variable(&arguments[0]));
+            return cancelled(&divisors_at(&arguments[0], v, &arguments[1], degrees), shown);
+        }
         Node::Call { operation, arguments, .. } if operation.rewrites() => &arguments[0],
         Node::Call { .. } => return Vec::new(),
         other => other,
@@ -414,7 +478,7 @@ fn excluded(node: &Node, shown: &Expr, degrees: bool) -> Vec<String> {
                 let Some(Zeros::At(roots)) = solve::zeros(f, v, 0) else { continue };
                 let lost: Vec<String> = roots
                     .iter()
-                    .filter(|root| root.period.is_none() && root.exact)
+                    .filter(|root| root.period.is_none() && root.exact && within(estimate(&root.value)))
                     .filter(|root| {
                         let value = substitute(shown, v, &root.value);
                         value.is_ok_and(|value| eval::vanishes(&value).is_some())
@@ -430,7 +494,7 @@ fn excluded(node: &Node, shown: &Expr, degrees: bool) -> Vec<String> {
                 let (Some(before), Some(after)) = (&before, &after) else { continue };
                 let hidden = |i: i32| {
                     let x = f64::from(i) * 0.37 + 0.011;
-                    before.at(x).is_nan() && after.at(x).is_finite()
+                    within(x) && before.at(x).is_nan() && after.at(x).is_finite()
                 };
                 if !(-60..=60).any(hidden) {
                     continue;
@@ -446,7 +510,32 @@ fn excluded(node: &Node, shown: &Expr, degrees: bool) -> Vec<String> {
     written
 }
 
-fn with_conditions(latex: String, conditions: &[String]) -> String {
+/// What a limit divides by once its letter has reached the point, as y in
+/// lim x/y; at infinity, the leading coefficient of each divisor.
+fn divisors_at(body: &Node, v: char, point: &Node, degrees: bool) -> Vec<Condition> {
+    let mut found = Vec::new();
+    solve::conditions(body, degrees, &mut found);
+    let point = expr::lower(point, degrees).ok();
+    let mut kept = Vec::new();
+    for condition in &found {
+        let Condition::NotZero(divisor) = condition else { continue };
+        let factors = match divisor {
+            Expr::Mul(items) => items.clone(),
+            other => vec![other.clone()],
+        };
+        for factor in factors {
+            let left = match &point {
+                _ if !factor.has(v) => Some(factor),
+                Some(point) => substitute(&factor, v, point).ok(),
+                None => crate::algebra::coefficients(&factor, v).and_then(|all| all.last().cloned()),
+            };
+            kept.extend(left.filter(Expr::has_unknowns).map(Condition::NotZero));
+        }
+    }
+    kept
+}
+
+pub fn with_conditions(latex: String, conditions: &[String]) -> String {
     if conditions.is_empty() {
         return latex;
     }
@@ -475,6 +564,17 @@ fn equation(writer: &Writer, node: &Node, variable: Option<char>) -> Result<Calc
     };
     let names = node.free_variables();
     let v = variable.unwrap_or_else(|| syntax::preferred(&names));
+    if let Some(found) = piecewise::solved((left, relation, right), v, degrees)? {
+        return match found {
+            piecewise::Found::Along(pieces) => {
+                stretches(writer, v, letter_beside(&names), &Stretches { pieces, period: None })
+            }
+            piecewise::Found::Roots(roots, searched) => {
+                let asked = vec![Vec::new(); roots.len()];
+                listed(writer, v, letter_beside(&names), roots, asked, Vec::new(), searched)
+            }
+        };
+    }
     let equation = Equation { left, right, v, degrees };
     if names.is_empty() {
         return holds(&equation, relation).map(verdict);
@@ -967,7 +1067,7 @@ fn together(writer: &Writer, relations: &[Node]) -> Result<Calculation> {
 }
 
 /// A relation between numbers is true or false.
-fn holds(equation: &Equation, relation: Relation) -> Result<bool> {
+pub fn holds(equation: &Equation, relation: Relation) -> Result<bool> {
     let order = match equation.difference()? {
         f if f.is_zero() => std::cmp::Ordering::Equal,
         f => match eval::vanishes(&f) {
@@ -1016,7 +1116,7 @@ fn required(writer: &Writer, v: char, limits: &[Condition]) -> Result<Vec<String
     Ok(written)
 }
 
-fn stretches(writer: &Writer, v: char, letter: char, all: &Stretches) -> Result<Calculation> {
+pub fn stretches(writer: &Writer, v: char, letter: char, all: &Stretches) -> Result<Calculation> {
     let found = &all.pieces[..];
     if found.is_empty() {
         return Ok(empty(v));

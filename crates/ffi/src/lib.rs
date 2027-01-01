@@ -36,6 +36,11 @@ pub struct Calculation {
     pub latex: String,
     pub exact_display: bool,
     pub notice: Notice,
+    /// The letter of `5→a`, and what to keep in it.
+    pub letter: Option<String>,
+    pub value: String,
+    /// The letters read with a value kept before.
+    pub used: Vec<String>,
 }
 
 #[derive(uniffi::Enum)]
@@ -75,6 +80,7 @@ pub enum SyntaxIssue {
     Unexpected,
     UnexpectedElement,
     UnexpectedSemicolon,
+    AxisLetter,
     MissingOperator,
     MissingOperand,
     MissingBraces,
@@ -131,6 +137,7 @@ impl From<core::SyntaxIssue> for SyntaxIssue {
             core::SyntaxIssue::Unexpected => Self::Unexpected,
             core::SyntaxIssue::UnexpectedElement => Self::UnexpectedElement,
             core::SyntaxIssue::UnexpectedSemicolon => Self::UnexpectedSemicolon,
+            core::SyntaxIssue::AxisLetter => Self::AxisLetter,
             core::SyntaxIssue::MissingOperator => Self::MissingOperator,
             core::SyntaxIssue::MissingOperand => Self::MissingOperand,
             core::SyntaxIssue::MissingBraces => Self::MissingBraces,
@@ -216,14 +223,25 @@ fn options(angle: AngleUnit, format: ResultFormat, digits: u32) -> core::Options
     }
 }
 
+/// Letters and what they are worth, in alphabetical order.
+fn kept(stored: HashMap<String, String>) -> Vec<core::Stored> {
+    let mut all: Vec<core::Stored> = stored
+        .into_iter()
+        .filter_map(|(name, value)| Some(core::Stored { letter: name.chars().next()?, value }))
+        .collect();
+    all.sort_by_key(|one| one.letter);
+    all
+}
+
 #[uniffi::export]
 pub fn calculate(
     source: String,
     angle: AngleUnit,
     format: ResultFormat,
     digits: u32,
+    stored: HashMap<String, String>,
 ) -> Result<Calculation, EngineError> {
-    let c = core::calculate(&source, options(angle, format, digits))?;
+    let c = core::calculate_with(&source, options(angle, format, digits), &kept(stored))?;
     Ok(Calculation {
         exact: c.exact,
         precise: c.precise,
@@ -233,6 +251,9 @@ pub fn calculate(
         latex: c.latex,
         exact_display: c.exact_display,
         notice: c.notice.into(),
+        letter: c.kept.as_ref().map(|kept| kept.letter.to_string()),
+        value: c.kept.map_or_else(String::new, |kept| kept.value),
+        used: c.used.into_iter().map(|one| one.letter.to_string()).collect(),
     })
 }
 
@@ -297,6 +318,37 @@ pub enum Rule {
     ParticularSolution,
     GeneralSolution,
     InitialConditions,
+    AngleSum,
+    CosineRule,
+    SineRule,
+    Area,
+    NoTriangle,
+    Formula,
+    Standardise,
+    NormalCurve,
+    CriticalValue,
+    Freedom,
+    StandardError,
+    Margin,
+    Hypothesis,
+    Statistic,
+    PValue,
+    InOrder,
+    Median,
+    LowerHalf,
+    UpperHalf,
+    PartialDerivative,
+    Eigenvectors,
+    BothSides,
+    EachPiece,
+    Continuity,
+    SlopesFromEachSide,
+    FromEachSide,
+    SplitIntegral,
+    GramSchmidt,
+    JordanChains,
+    Elimination,
+    LeastSquares,
 }
 
 impl From<core::Rule> for Rule {
@@ -361,6 +413,37 @@ impl From<core::Rule> for Rule {
             core::Rule::ParticularSolution => Self::ParticularSolution,
             core::Rule::GeneralSolution => Self::GeneralSolution,
             core::Rule::InitialConditions => Self::InitialConditions,
+            core::Rule::AngleSum => Self::AngleSum,
+            core::Rule::CosineRule => Self::CosineRule,
+            core::Rule::SineRule => Self::SineRule,
+            core::Rule::Area => Self::Area,
+            core::Rule::NoTriangle => Self::NoTriangle,
+            core::Rule::Formula => Self::Formula,
+            core::Rule::Standardise => Self::Standardise,
+            core::Rule::NormalCurve => Self::NormalCurve,
+            core::Rule::CriticalValue => Self::CriticalValue,
+            core::Rule::Freedom => Self::Freedom,
+            core::Rule::StandardError => Self::StandardError,
+            core::Rule::Margin => Self::Margin,
+            core::Rule::Hypothesis => Self::Hypothesis,
+            core::Rule::Statistic => Self::Statistic,
+            core::Rule::PValue => Self::PValue,
+            core::Rule::InOrder => Self::InOrder,
+            core::Rule::Median => Self::Median,
+            core::Rule::LowerHalf => Self::LowerHalf,
+            core::Rule::UpperHalf => Self::UpperHalf,
+            core::Rule::PartialDerivative => Self::PartialDerivative,
+            core::Rule::Eigenvectors => Self::Eigenvectors,
+            core::Rule::BothSides => Self::BothSides,
+            core::Rule::EachPiece => Self::EachPiece,
+            core::Rule::Continuity => Self::Continuity,
+            core::Rule::SlopesFromEachSide => Self::SlopesFromEachSide,
+            core::Rule::FromEachSide => Self::FromEachSide,
+            core::Rule::SplitIntegral => Self::SplitIntegral,
+            core::Rule::GramSchmidt => Self::GramSchmidt,
+            core::Rule::JordanChains => Self::JordanChains,
+            core::Rule::Elimination => Self::Elimination,
+            core::Rule::LeastSquares => Self::LeastSquares,
         }
     }
 }
@@ -373,8 +456,14 @@ pub struct Step {
 
 /// How the result is reached, one line after another.
 #[uniffi::export]
-pub fn steps(source: String, angle: AngleUnit, format: ResultFormat, digits: u32) -> Result<Vec<Step>, EngineError> {
-    let steps = core::steps(&source, options(angle, format, digits))?;
+pub fn steps(
+    source: String,
+    angle: AngleUnit,
+    format: ResultFormat,
+    digits: u32,
+    stored: HashMap<String, String>,
+) -> Result<Vec<Step>, EngineError> {
+    let steps = core::steps_with(&source, options(angle, format, digits), &kept(stored))?;
     Ok(steps.into_iter().map(|step| Step { rule: step.rule.into(), latex: step.latex }).collect())
 }
 
@@ -395,6 +484,8 @@ pub enum MarkKind {
     Maximum,
     Intercept,
     Isolated,
+    Included,
+    Excluded,
 }
 
 #[derive(uniffi::Record)]
@@ -468,6 +559,8 @@ impl Curve {
                 core::MarkKind::Maximum => MarkKind::Maximum,
                 core::MarkKind::Intercept => MarkKind::Intercept,
                 core::MarkKind::Isolated => MarkKind::Isolated,
+                core::MarkKind::Included => MarkKind::Included,
+                core::MarkKind::Excluded => MarkKind::Excluded,
             },
             x: mark.x,
             y: mark.y,

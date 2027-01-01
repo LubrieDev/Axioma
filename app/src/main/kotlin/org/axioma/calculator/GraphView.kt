@@ -287,6 +287,8 @@ class GraphView(context: Context, private val angular: Boolean) : View(context) 
         MarkKind.MAXIMUM -> R.string.mark_maximum
         MarkKind.INTERCEPT -> R.string.mark_intercept
         MarkKind.ISOLATED -> R.string.mark_isolated
+        MarkKind.INCLUDED -> R.string.mark_included
+        MarkKind.EXCLUDED -> R.string.mark_excluded
     }
 
     private fun clearReading() {
@@ -354,7 +356,7 @@ class GraphView(context: Context, private val angular: Boolean) : View(context) 
         for (piece in pieces) drawCurve(canvas, piece)
         drawLabels(canvas)
         for (piece in pieces) {
-            for (mark in piece.trace.marks) drawPoint(canvas, column(mark.x), row(mark.y), piece.plot.color, false)
+            for (mark in piece.trace.marks) drawPoint(canvas, column(mark.x), row(mark.y), piece.plot.color, mark.kind == MarkKind.INCLUDED)
         }
         for (point in scene?.crossings.orEmpty()) drawPoint(canvas, column(point.x), row(point.y), R.color.text, false)
         drawReading(canvas)
