@@ -28,8 +28,8 @@ The script respects an existing `local.properties` SDK pointer, then process SDK
 variables, then the local SDK under `.dev/tools`. It does not rewrite user configuration. Local SDK pointers,
 credentials and private notes never become APK inputs.
 
-All builds keep minSdk 26, compileSdk 36, targetSdk 36 and versionCode 6.
-Debug uses versionName `0.3.0-dev`; Release uses `0.3.0` and the base application ID.
+All builds keep minSdk 26, compileSdk 36, targetSdk 36 and versionCode 7.
+Debug uses versionName `0.4.0-dev`; Release uses `0.4.0` and the base application ID.
 `axiomaAbis` and `axiomaBuildId` are validated Gradle properties
 used only to select native targets and isolated output locations.
 

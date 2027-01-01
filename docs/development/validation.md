@@ -1,5 +1,25 @@
 # Android compatibility and mathematical validation
 
+## Version 0.4.0: 2026-12-31
+
+The instrumentation suite ran on debug builds, on emulators:
+
+| Android | ABI | WebView | Result |
+| --- | --- | --- | --- |
+| 8.0 (API 26) | x86_64 | 58.0.3029.125 installed, not usable | 92 passed, 0 failed |
+| 8.0 (API 26) | x86 | 58.0.3029.125 installed, not usable | 92 passed, 0 failed |
+| 9 (API 28) | x86_64 | 66.0.3359.158 | 92 passed, 0 failed |
+| 9 (API 28) | x86 | 66.0.3359.158 | 92 passed, 0 failed |
+| API 37 | x86_64 | Current | 103 passed, 0 failed |
+
+The x86 rows are the first runs of the application in a 32-bit process. On 2026-12-30 an
+earlier build, with the previous typeface, passed the 103 checks on an ARM64 phone with Android
+17, and the engine tests passed there in arm64-v8a and armeabi-v7a.
+
+The signed 0.4.0 packages updated the published 0.3.0 in place and kept its history, theme and
+angle unit: x86_64 on API 37 and API 28, x86 on API 26. Stored letters, triangles and the gamma
+function were then used on them. The application was not run in armeabi-v7a.
+
 ## Version 0.3.0: 2026-12-27
 
 The instrumentation suite ran on debug x86_64 builds, on emulators:

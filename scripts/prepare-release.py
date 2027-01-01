@@ -59,7 +59,7 @@ def main(version: str, code: str, manifest_path: Path) -> None:
             verified = sorted({(int(cell["api"]), cell["abi"]) for cell in a["verified_runtime_cells"]})
             evidence = "; ".join(f"Android {api - 20} (API {api}), {abi}" for api, abi in verified)
             rows.append(f"| {Path(a['path']).name} | {', '.join(a['abis'])} | {evidence or 'Compiled and statically inspected'} |")
-        rows += ["", "RELEASE-NOTES.md lists the Android versions where this source was run. The 32-bit libraries were not executed.",
+        rows += ["", "RELEASE-NOTES.md lists the Android versions and processors where this source was run.",
                  "16 KB ZIP/64-bit ELF alignment was checked statically, without a 16 KB runtime test.", ""]
         write("COMPATIBILITY.md", "\n".join(rows))
         write("README.md", "\n".join([

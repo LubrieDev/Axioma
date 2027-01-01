@@ -21,8 +21,8 @@ $previousEnvironment = @{}
 foreach ($name in $environmentNames) { $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name,'Process') }
 Push-Location $projectRoot
 try {
-    if (Test-Path -LiteralPath (Join-Path $projectRoot 'artifacts\android\release\0.3.0\SHA256SUMS.txt')) {
-        throw 'The completed 0.3.0 release folder is preserved. Do not overwrite an existing release; archive it explicitly or prepare a new version.'
+    if (Test-Path -LiteralPath (Join-Path $projectRoot 'artifacts\android\release\0.4.0\SHA256SUMS.txt')) {
+        throw 'The completed 0.4.0 release folder is preserved. Do not overwrite an existing release; archive it explicitly or prepare a new version.'
     }
     if ($InitializeSigningKey) {
         if ((Test-Path -LiteralPath $storePath) -or (Test-Path -LiteralPath $credentialsPath)) {
@@ -71,7 +71,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Production build/validation failed. Do not publish the partial outputs.' }
     & py -3 (Join-Path $PSScriptRoot 'prepare-release.py')
     if ($LASTEXITCODE -ne 0) { throw 'Release-folder verification failed.' }
-    Write-Host 'Production assets: artifacts/android/release/0.3.0. No commit or upload was performed.'
+    Write-Host 'Production assets: artifacts/android/release/0.4.0. No commit or upload was performed.'
 } finally {
     foreach ($name in $environmentNames) { [Environment]::SetEnvironmentVariable($name,$previousEnvironment[$name],'Process') }
     Pop-Location

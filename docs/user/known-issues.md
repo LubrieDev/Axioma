@@ -1,6 +1,6 @@
 # Known issues and mathematical limitations
 
-Current version: 0.3.0, with the Rust engine. The five defect
+Current version: 0.4.0, with the Rust engine. The five defect
 groups reproduced in 0.1.0 on 2026-10-18 are **closed**: the new engine decides
 domains, parity and ranges on exact values and approximates with intervals that
 grow in precision until the answer is certain. Each section below states what
